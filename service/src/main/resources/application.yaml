@@ -44,6 +44,17 @@ springdoc:
     tags-sorter: alpha
     try-it-out-enabled: true
 
+# Where NexusPay and this operator's PSPs are (gatewayclient.NexusPayProperties).
+nexuspay:
+  gateway:
+    base-url: ${NEXUS_GATEWAY_URL:http://localhost:8443}
+    # Name of the SSL bundle below for mutual TLS; leave empty for plain HTTP (local runs only).
+    ssl-bundle: ${NEXUS_SSL_BUNDLE:}
+    timeout: 10s
+  # Member PSPs by BIC: NexusPay's answers are delivered to <url>/iso20022/<message>.
+  psps:
+    SRCPDEFFXXX: ${SOURCE_PSP_URL:http://localhost:8081}
+
 # Direct participant: mTLS to the NexusPay gateway and Fabric identity. Fill in per environment;
 # in the cloud, mount the certificate and key from a secret (e.g. at /etc/nexuspay/certs) and point these at it.
 # spring.ssl.bundle.pem.nexuspay:

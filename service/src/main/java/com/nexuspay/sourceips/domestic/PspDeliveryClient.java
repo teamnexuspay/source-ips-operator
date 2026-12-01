@@ -1,0 +1,76 @@
+package com.nexuspay.sourceips.domestic;
+
+import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
+import com.nexuspay.sourceips.gatewayclient.NexusPayProperties;
+import com.nexuspay.sourceips.journal.MessageJournal;
+import com.nexuspay.sourceips.translation.MessageInfo;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+/**
+ * Delivers NexusPay's answers (acmt.024, pacs.002, admi.002) to the PSP's own {@code /iso20022/<message>} endpoint,
+ * in the background, retrying network errors and 5xx answers a few times.
+ */
+@Component
+public class PspDeliveryClient {
+
+    private static final Logger log = LoggerFactory.getLogger(PspDeliveryClient.class);
+    private static final Duration[] BACKOFF = {Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(4)};
+
+    private final NexusPayProperties properties;
+    private final MessageJournal journal;
+    private final HttpClient http = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
+
+    public PspDeliveryClient(NexusPayProperties properties, MessageJournal journal) {
+        this.properties = properties;
+        this.journal = journal;
+    }
+
+    /** Starts delivery; returns at once. {@code endpoint} is e.g. "pacs002". */
+    public void deliver(String pspBic, String endpoint, MessageInfo info, byte[] xml, boolean testMode) {
+        Optional<URI> base = properties.psp(pspBic);
+        if (base.isEmpty()) {
+            log.warn("No URL for PSP {}: {} {} kept in the journal, not delivered", pspBic, endpoint, info.msgId());
+            return;
+        }
+        URI target = URI.create(base.get().toString().replaceAll("/+$", "") + "/iso20022/" + endpoint);
+        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, pspBic, info, xml, testMode));
+    }
+
+    private void send(URI target, String pspBic, MessageInfo info, byte[] xml, boolean testMode) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/xml").POST(HttpRequest.BodyPublishers.ofByteArray(xml));
+        if (testMode) {
+            request.header(NexusGatewayClient.TEST_MODE, "true");
+        }
+        for (Duration wait : BACKOFF) {
+            try {
+                Thread.sleep(wait);
+                int status = http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+                if (status / 100 == 2) {
+                    journal.record(MessageJournal.Direction.SENT, info, pspBic, testMode, xml);
+                    return;
+                }
+                if (status / 100 == 4) {
+                    log.warn("PSP {} refused {} {}: {}", pspBic, info.message().messageName(), info.msgId(), status);
+                    return;
+                }
+                log.info("PSP {} answered {} to {}; retrying", pspBic, status, info.msgId());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception e) {
+                log.info("PSP {} unreachable for {}: {}; retrying", pspBic, info.msgId(), e.toString());
+            }
+        }
+        log.warn("Gave up delivering {} {} to PSP {}", info.message().messageName(), info.msgId(), pspBic);
+    }
+}
