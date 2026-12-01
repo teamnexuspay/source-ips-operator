@@ -1,3 +1,5 @@
+# Public entry for the PoC: the Swagger page and the PSP-facing APIs. source-psp in the cluster should call
+# the Service directly (http://source-ips-operator-backend.source-ips-operator:8082), not this.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -7,21 +9,15 @@ metadata:
     kubernetes.io/ingress.class: alb
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health/readiness
 spec:
   rules:
     - http:
         paths:
-          - path: /api
+          - path: /
             pathType: Prefix
             backend:
               service:
                 name: source-ips-operator-backend
                 port:
-                  number: 8080
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: source-ips-operator-ui
-                port:
-                  number: 80
+                  number: 8082
