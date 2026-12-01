@@ -18,6 +18,11 @@ public class ApiErrors {
         return ResponseEntity.status(e.status()).body(new ErrorApiResponse("RJCT", e.reasonCode(), e.name(), e.getMessage()));
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    ResponseEntity<ErrorApiResponse> badRequest(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(new ErrorApiResponse("RJCT", "TE001", "INVALID_REQUEST", e.getMessage()));
+    }
+
     @ExceptionHandler(NexusGatewayClient.UnavailableException.class)
     ResponseEntity<ErrorApiResponse> unavailable(NexusGatewayClient.UnavailableException e) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "5")

@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.stereotype.Component;
@@ -75,9 +76,16 @@ public class NexusGatewayClient {
         return send(request.build());
     }
 
+    /**
+     * Only NexusPay API paths under /v1, with plain path segments and a plain query: a PSP's relayed path can never
+     * leave the gateway's API (no "..", no encoded slashes, no other host).
+     */
+    private static final Pattern SAFE_PATH = Pattern.compile(
+            "/v1(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+(\\?[A-Za-z0-9._~%&=+-]*)?");
+
     private URI uri(String pathAndQuery) {
-        if (!pathAndQuery.startsWith("/") || pathAndQuery.contains("..")) {
-            throw new IllegalArgumentException("bad path " + pathAndQuery);
+        if (!SAFE_PATH.matcher(pathAndQuery).matches() || pathAndQuery.contains("..") || pathAndQuery.contains("%2")) {
+            throw new IllegalArgumentException("not a NexusPay API path: " + pathAndQuery);
         }
         return URI.create(base + pathAndQuery);
     }

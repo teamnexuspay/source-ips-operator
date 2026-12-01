@@ -169,6 +169,10 @@ class RelayEndToEndTests {
         HUB.respond(404, "{\"statusCode\":\"RJCT\",\"reasonCode\":\"BE020\"}", Map.of());
         assertEquals(404, get("/v1/fin-insts/any/BICFI/NOPEXXXXXXX").statusCode());
         assertEquals("/v1/fin-insts/any/BICFI/NOPEXXXXXXX", HUB.next().path());
+
+        // Paths that could leave NexusPay's API are refused before any call.
+        assertEquals(400, get("/v1/countries/%2e%2e%2fadmin").statusCode());
+        assertNull(HUB.received.poll(300, TimeUnit.MILLISECONDS));
     }
 
     @Test
