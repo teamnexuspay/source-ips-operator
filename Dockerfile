@@ -13,7 +13,7 @@ RUN ./gradlew --no-daemon --version
 COPY contracts/ contracts/
 COPY service/ service/
 RUN --mount=type=cache,target=/root/.gradle/caches \
-    ./gradlew --no-daemon :service:bootJar -x test
+    ./gradlew --no-daemon --no-configuration-cache :service:bootJar -x test
 # Split the jar into layers (dependencies change less often than the application).
 RUN java -Djarmode=tools -jar service/build/libs/application.jar extract --layers --destination /extracted
 

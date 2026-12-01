@@ -10,7 +10,5 @@ phases:
       - docker build -t nexuspay/source-ips-operator-backend .
       - docker tag nexuspay/source-ips-operator-backend:latest 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:$IMAGE_TAG
       - docker tag nexuspay/source-ips-operator-backend:latest 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:latest
-  post_build:
-    commands:
       - docker push 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:$IMAGE_TAG
       - docker push 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:latest
