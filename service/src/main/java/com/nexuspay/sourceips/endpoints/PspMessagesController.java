@@ -1,15 +1,24 @@
 package com.nexuspay.sourceips.endpoints;
 
+import com.nexuspay.sourceips.domestic.PspDeliveryClient;
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
 import com.nexuspay.sourceips.iso20022.NexusMessage;
 import com.nexuspay.sourceips.journal.MessageJournal;
 import com.nexuspay.sourceips.journal.MessageJournal.Direction;
+import com.nexuspay.sourceips.participants.ParticipantDirectory;
+import com.nexuspay.sourceips.settlement.SettlementLedger;
+import com.nexuspay.sourceips.translation.MessageBuilder;
 import com.nexuspay.sourceips.translation.MessageInfo;
+import com.nexuspay.sourceips.translation.OutboundTranslator;
+import com.nexuspay.sourceips.translation.XmlDoc;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -19,41 +28,57 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * ISO 20022 messages from the PSPs: checked against the Nexus XSD, journaled, forwarded to NexusPay and answered
- * {@code 202}. The same Message ID again is answered {@code 202} without forwarding it twice.
+ * ISO 20022 messages from the PSPs: checked against the Nexus XSD, from a member PSP, journaled, made this operator's
+ * own (Message ID, acceptance time), forwarded to NexusPay and answered {@code 202}. The same Message ID again is
+ * answered {@code 202} without forwarding it twice. A pacs.008 settles the first leg before it is forwarded.
  */
 @RestController
 public class PspMessagesController {
 
+    private static final Logger log = LoggerFactory.getLogger(PspMessagesController.class);
     private static final Pattern WAIT = Pattern.compile("wait=(\\d+)");
-    private static final int MAX_WAIT_SECONDS = 10;
+    static final int MAX_WAIT_SECONDS = 10;
 
     private final IsoMessages iso;
     private final MessageJournal journal;
     private final NexusGatewayClient nexus;
     private final LookupWaiters waiters;
+    private final ParticipantDirectory participants;
+    private final OutboundTranslator translator;
+    private final SettlementLedger ledger;
+    private final MessageBuilder builder;
+    private final PspDeliveryClient psps;
 
-    public PspMessagesController(IsoMessages iso, MessageJournal journal, NexusGatewayClient nexus, LookupWaiters waiters) {
+    public PspMessagesController(IsoMessages iso, MessageJournal journal, NexusGatewayClient nexus, LookupWaiters waiters,
+                                 ParticipantDirectory participants, OutboundTranslator translator, SettlementLedger ledger,
+                                 MessageBuilder builder, PspDeliveryClient psps) {
         this.iso = iso;
         this.journal = journal;
         this.nexus = nexus;
         this.waiters = waiters;
+        this.participants = participants;
+        this.translator = translator;
+        this.ledger = ledger;
+        this.builder = builder;
+        this.psps = psps;
     }
 
     /** Recipient check. With {@code Prefer: wait=n} (n ≤ 10) the acmt.024 is answered here with 200 if it comes in time. */
     @PostMapping(path = "/v1/iso20022/acmt023", consumes = {"application/xml", "text/xml"})
     public ResponseEntity<Object> acmt023(@RequestBody byte[] xml,
-                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode,
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testModeHeader,
                                           @RequestHeader(value = "Prefer", required = false) String prefer) {
         MessageInfo info = iso.check(NexusMessage.ACMT_023_INBOUND, xml);
+        requireMember(info.pspBic());
+        boolean testMode = IsoMessages.testMode(testModeHeader);
         int wait = waitSeconds(prefer);
         if (wait == 0) {
-            return forward("acmt023", info, xml, IsoMessages.testMode(testMode));
+            return relay(NexusMessage.ACMT_023_INBOUND, "acmt023", info, xml, testMode, info.pspBic());
         }
         CompletableFuture<byte[]> answerFuture = waiters.register(info.ref());
         ResponseEntity<Object> accepted;
         try {
-            accepted = forward("acmt023", info, xml, IsoMessages.testMode(testMode));
+            accepted = relay(NexusMessage.ACMT_023_INBOUND, "acmt023", info, xml, testMode, info.pspBic());
         } catch (RuntimeException e) {
             waiters.drop(info.ref(), answerFuture);
             throw e;
@@ -65,56 +90,98 @@ public class PspMessagesController {
         Optional<byte[]> answer = waiters.await(info.ref(), answerFuture, Duration.ofSeconds(wait));
         return answer.<ResponseEntity<Object>>map(a -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_XML)
-                        .header(NexusGatewayClient.TEST_MODE, String.valueOf(IsoMessages.testMode(testMode)))
+                        .header(NexusGatewayClient.TEST_MODE, String.valueOf(testMode))
                         .body(a))
                 .orElse(accepted);
     }
 
-    /** A payment. Stage 3 settles the first leg here, before forwarding. */
+    /**
+     * A payment (spec steps 2-4): settle the first leg, then forward. If the PSP's account cannot pay, nothing is
+     * forwarded and the PSP gets a pacs.002 RJCT (AM04 funds, AC01 unknown account, AM03 currency). If NexusPay
+     * refuses it, the leg is reversed; if NexusPay cannot be reached, the leg stays pending (the payment may have
+     * arrived) and is chased with pacs.028.
+     */
     @PostMapping(path = "/v1/iso20022/pacs008", consumes = {"application/xml", "text/xml"})
     public ResponseEntity<Object> pacs008(@RequestBody byte[] xml,
-                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testModeHeader) {
         MessageInfo info = iso.check(NexusMessage.PACS_008_INBOUND, xml);
-        return forward("pacs008", info, xml, IsoMessages.testMode(testMode));
+        requireMember(info.pspBic());
+        boolean testMode = IsoMessages.testMode(testModeHeader);
+        if (!journal.record(Direction.RECEIVED, info, info.pspBic(), testMode, xml)) {
+            return IsoMessages.accepted(info.msgId(), testMode);
+        }
+        XmlDoc d = XmlDoc.parse(xml);
+        String currency = d.first("IntrBkSttlmAmt").map(e -> e.getAttribute("Ccy")).orElse("");
+        BigDecimal amount = new BigDecimal(d.text("IntrBkSttlmAmt"));
+        String fxpAccount = Optional.ofNullable(d.text("IntrmyAgt1Acct", "Id", "Othr", "Id")).orElse(d.text("IntrmyAgt1Acct", "Id", "IBAN"));
+        SettlementLedger.Outcome outcome = ledger.settle(info.uetr(), SettlementLedger.Book.of(testMode), info.pspBic(),
+                fxpAccount, amount, currency, info.msgId());
+        if (outcome.refused()) {
+            log.info("pacs.008 {} refused before NexusPay: {}", info.msgId(), outcome);
+            byte[] rjct = builder.pacs002Reject(info.msgId(), d.text("GrpHdr", "CreDtTm"), d.text("PmtId", "EndToEndId"),
+                    info.uetr(), outcome.reasonCode(), info.pspBic());
+            MessageInfo r = MessageInfo.read(NexusMessage.PACS_002_OUTBOUND, rjct);
+            psps.deliver(info.pspBic(), "pacs002", r, rjct, testMode);
+            return IsoMessages.accepted(info.msgId(), testMode);
+        }
+        boolean settledNow = outcome == SettlementLedger.Outcome.SETTLED;
+        ResponseEntity<Object> answer = send(NexusMessage.PACS_008_INBOUND, "pacs008", info, xml, testMode, info.pspBic());
+        if (settledNow && answer.getStatusCode().is4xxClientError()) {
+            ledger.reverseAndRelease(info.uetr(), "REFUSED_BY_NEXUS_" + answer.getStatusCode().value());
+        }
+        return answer;
     }
 
     /** Status request for a payment with no final status yet. */
     @PostMapping(path = "/v1/iso20022/pacs028", consumes = {"application/xml", "text/xml"})
     public ResponseEntity<Object> pacs028(@RequestBody byte[] xml,
-                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testModeHeader) {
         MessageInfo info = iso.check(NexusMessage.PACS_028_INBOUND, xml);
-        return forward("pacs028", info, xml, IsoMessages.testMode(testMode));
+        boolean testMode = IsoMessages.testMode(testModeHeader);
+        // pacs.028 names no PSP: it belongs to the PSP that sent the payment.
+        Optional<MessageJournal.Original> payment = journal.paymentByUetr(info.uetr());
+        if (payment.isPresent() && payment.get().testMode() != testMode) {
+            throw new ApiException(HttpStatus.CONFLICT, "TE003", "TEST_MODE_MISMATCH", "X-Test-Mode differs from the payment's own");
+        }
+        String psp = info.pspBic() != null ? info.pspBic() : payment.map(MessageJournal.Original::pspBic).orElse(null);
+        return relay(NexusMessage.PACS_028_INBOUND, "pacs028", info, xml, testMode, psp);
     }
 
-    private ResponseEntity<Object> forward(String endpoint, MessageInfo info, byte[] xml, boolean testMode) {
-        // pacs.028 names no PSP: it belongs to the PSP that sent the payment.
-        Optional<MessageJournal.Original> payment = info.pspBic() == null ? journal.paymentByUetr(info.uetr()) : Optional.empty();
-        String psp = info.pspBic() != null ? info.pspBic() : payment.map(MessageJournal.Original::pspBic).orElse(null);
-        if (payment.isPresent() && payment.get().testMode() != testMode) {
-            throw new ApiException(HttpStatus.CONFLICT, "TE003", "TEST_MODE_MISMATCH",
-                    "X-Test-Mode differs from the payment's own");
+    private void requireMember(String bic) {
+        if (!participants.isActivePsp(bic)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "AG01", "UNKNOWN_PARTICIPANT", "the instructing agent is not an active PSP of this IPS");
         }
+    }
+
+    /** Journal, then send; a duplicate is answered without sending. */
+    private ResponseEntity<Object> relay(NexusMessage message, String endpoint, MessageInfo info, byte[] xml, boolean testMode, String psp) {
         if (!journal.record(Direction.RECEIVED, info, psp, testMode, xml)) {
             return IsoMessages.accepted(info.msgId(), testMode); // a duplicate: already forwarded
         }
+        return send(message, endpoint, info, xml, testMode, psp);
+    }
+
+    /** Sends a journaled message on; on failure the journal entry is taken back so the PSP can send it again. */
+    private ResponseEntity<Object> send(NexusMessage message, String endpoint, MessageInfo info, byte[] xml, boolean testMode, String psp) {
+        OutboundTranslator.Prepared out = translator.prepare(message, xml);
         NexusGatewayClient.Response r;
         try {
-            r = nexus.post("/v1/iso20022/" + endpoint, xml, testMode);
+            r = nexus.post("/v1/iso20022/" + endpoint, out.xml(), testMode);
         } catch (NexusGatewayClient.UnavailableException e) {
             journal.forget(Direction.RECEIVED, info);
             throw e;
         }
         if (!r.ok()) {
             journal.forget(Direction.RECEIVED, info); // refused: the PSP may correct it and send it again
-            ResponseEntity.BodyBuilder out = ResponseEntity.status(r.status());
-            r.headers().forEach(out::header);
-            return out.body(r.body());
+            ResponseEntity.BodyBuilder back = ResponseEntity.status(r.status());
+            r.headers().forEach(back::header);
+            return back.body(r.body());
         }
-        journal.record(Direction.SENT, info, psp, testMode, xml);
+        journal.recordSent(info, out.msgId(), psp, testMode, out.xml());
         return IsoMessages.accepted(info.msgId(), testMode);
     }
 
-    private static int waitSeconds(String prefer) {
+    static int waitSeconds(String prefer) {
         if (prefer == null) {
             return 0;
         }

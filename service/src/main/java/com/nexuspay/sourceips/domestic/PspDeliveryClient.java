@@ -45,6 +45,11 @@ public class PspDeliveryClient {
         Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, pspBic, info, xml, testMode));
     }
 
+    /** To every configured PSP, e.g. an admi.004 availability notice. */
+    public void deliverToAll(String endpoint, MessageInfo info, byte[] xml) {
+        properties.pspBics().forEach(bic -> deliver(bic, endpoint, info, xml, false));
+    }
+
     private void send(URI target, String pspBic, MessageInfo info, byte[] xml, boolean testMode) {
         HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/xml").POST(HttpRequest.BodyPublishers.ofByteArray(xml));
