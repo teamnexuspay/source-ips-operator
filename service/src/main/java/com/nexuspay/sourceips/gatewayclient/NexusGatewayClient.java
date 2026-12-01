@@ -5,11 +5,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -43,8 +45,10 @@ public class NexusGatewayClient {
     private final HttpClient http;
     private final String base;
     private final Duration timeout;
+    private final boolean mockDownstream;
 
-    public NexusGatewayClient(NexusPayProperties properties, ObjectProvider<SslBundles> sslBundles) {
+    public NexusGatewayClient(NexusPayProperties properties, ObjectProvider<SslBundles> sslBundles,
+                              @Value("${source-ips.mock-downstream:false}") boolean mockDownstream) {
         NexusPayProperties.Gateway gateway = properties.gateway();
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -55,11 +59,16 @@ public class NexusGatewayClient {
         this.http = builder.build();
         this.base = gateway.baseUrl().toString().replaceAll("/+$", "");
         this.timeout = gateway.timeout();
+        this.mockDownstream = mockDownstream;
     }
 
     /** A payment setup call; {@code pathAndQuery} is the same as NexusPay's, e.g. {@code /v1/quotes?...}. */
     public Response get(String pathAndQuery, Map<String, String> headers) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(uri(pathAndQuery)).timeout(timeout).GET()
+        URI target = uri(pathAndQuery);
+        if (mockDownstream) {
+            return mockResponse(200, "{\"mock\":true,\"path\":\"" + pathAndQuery + "\"}");
+        }
+        HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(timeout).GET()
                 .header("Accept", "application/json");
         headers.forEach((k, v) -> { if (v != null) request.header(k, v); });
         return send(request.build());
@@ -67,13 +76,22 @@ public class NexusGatewayClient {
 
     /** An ISO 20022 message, e.g. {@code post("/v1/iso20022/pacs008", xml, false)}. */
     public Response post(String path, byte[] xml, boolean testMode) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).timeout(timeout)
+        URI target = uri(path);
+        if (mockDownstream) {
+            return mockResponse(202, "{\"status\":\"ACCEPTED_FOR_PROCESSING\",\"mock\":true}");
+        }
+        HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(timeout)
                 .header("Content-Type", "application/xml")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(xml));
         if (testMode) {
             request.header(TEST_MODE, "true");
         }
         return send(request.build());
+    }
+
+    private static Response mockResponse(int status, String body) {
+        return new Response(status, body.getBytes(StandardCharsets.UTF_8),
+                Map.of("content-type", "application/json", "cache-control", "no-store"));
     }
 
     /**

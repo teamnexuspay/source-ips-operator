@@ -32,6 +32,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -41,6 +42,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * Samples are the worked example from contracts/samples, with fresh IDs per test.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("demo")
 @Import(RelayEndToEndTests.Postgres.class)
 class RelayEndToEndTests {
 
@@ -135,6 +137,14 @@ class RelayEndToEndTests {
         PSP.received.clear();
         HUB.respond(202, "{\"status\":\"ACCEPTED_FOR_PROCESSING\"}", Map.of());
         PSP.respond(202, "", Map.of());
+    }
+
+    @Test
+    void redirectsRootToSwaggerUi() throws Exception {
+        HttpResponse<String> response = get("/");
+
+        assertEquals(302, response.statusCode());
+        assertEquals("/swagger-ui/index.html", response.headers().firstValue("location").orElse(null));
     }
 
     /** A contracts/samples message with this test's own Message IDs, Verification ID and UETR. */

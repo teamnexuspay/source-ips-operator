@@ -228,21 +228,34 @@ source-ips-operator/
 
 ```bash
 ./gradlew build              # generates the classes from contracts/xsd, compiles, runs all tests (Docker needed)
-./gradlew :service:bootRun   # starts PostgreSQL (compose.yaml) and the service on http://localhost:8082
+./gradlew :service:bootRun   # starts with the local profile and in-memory H2 on http://localhost:8082
+curl -I localhost:8082/       # redirects to Swagger UI
 curl localhost:8082/api/nexus/messages   # the 17 Nexus profiles, proves the wiring
 ```
 
-**Run in the cloud.** `compose.yaml` is for local work only. For the cloud, the `Dockerfile` builds the service (JDK 25 + Gradle) into a small JRE 25 image that runs as a non-root user; push it to your registry and deploy it on any container platform (Kubernetes, ECS, Azure Container Apps, Cloud Run, ...) with a managed PostgreSQL.
+The `local`, `demo` and `mock` profiles use an in-memory H2 database and do not require PostgreSQL or Docker.
+`local` (the default) and `mock` return local mock responses instead of calling NexusPay or PSP services.
+`demo` keeps real service calls enabled; configure `NEXUS_GATEWAY_URL` and `SOURCE_PSP_URL` for the reachable services.
+These profiles keep database state only in memory, so it is cleared when the service stops.
+Other profiles use PostgreSQL configured through `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`; `compose.yaml` is available
+for optional PostgreSQL testing.
+
+```bash
+SPRING_PROFILES_ACTIVE=demo ./gradlew :service:bootRun
+```
+
+**Run in the cloud.** For the cloud, the `Dockerfile` builds the service (JDK 25 + Gradle) into a small JRE 25 image that runs as a non-root user; push it to your registry and deploy it on any container platform (Kubernetes, ECS, Azure Container Apps, Cloud Run, ...) with a managed PostgreSQL for the `prod` profile.
 
 ```bash
 docker build -t source-ips-operator .
-docker run -p 8082:8082 -e DB_URL=jdbc:postgresql://<host>:5432/source_ips_operator \
+docker run -p 8082:8082 -e SPRING_PROFILES_ACTIVE=prod \
+  -e DB_URL=jdbc:postgresql://<host>:5432/source_ips_operator \
   -e DB_USERNAME=<user> -e DB_PASSWORD=<secret> source-ips-operator
 ```
 
-| Setting | Environment variable | Default (local) |
+| Setting | Environment variable | Default by profile |
 |---|---|---|
-| Database | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (password from a secret) | `compose.yaml` database on port 5434 |
+| Database | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (password from a secret) | In-memory H2 for `local`, `demo` and `mock`; PostgreSQL otherwise |
 | HTTP port | `PORT` (set by platforms such as Cloud Run) | `8082` |
 | Health probes | liveness `/actuator/health/liveness`, readiness `/actuator/health/readiness` | on |
 | mTLS / Fabric identity | mount the client certificate, key and NexusPay CA from a secret and set `spring.ssl.bundle.pem.nexuspay.*` (commented in `application.yaml`) | none |

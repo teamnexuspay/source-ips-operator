@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,16 +27,24 @@ public class PspDeliveryClient {
 
     private final NexusPayProperties properties;
     private final MessageJournal journal;
+    private final boolean mockDownstream;
     private final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
 
-    public PspDeliveryClient(NexusPayProperties properties, MessageJournal journal) {
+    public PspDeliveryClient(NexusPayProperties properties, MessageJournal journal,
+                             @Value("${source-ips.mock-downstream:false}") boolean mockDownstream) {
         this.properties = properties;
         this.journal = journal;
+        this.mockDownstream = mockDownstream;
     }
 
     /** Starts delivery; returns at once. {@code endpoint} is e.g. "pacs002". */
     public void deliver(String pspBic, String endpoint, MessageInfo info, byte[] xml, boolean testMode) {
+        if (mockDownstream) {
+            log.info("Mock delivery to PSP {} for {} {}", pspBic, endpoint, info.msgId());
+            journal.record(MessageJournal.Direction.SENT, info, pspBic, testMode, xml);
+            return;
+        }
         Optional<URI> base = properties.psp(pspBic);
         if (base.isEmpty()) {
             log.warn("No URL for PSP {}: {} {} kept in the journal, not delivered", pspBic, endpoint, info.msgId());
