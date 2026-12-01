@@ -81,6 +81,12 @@ The Source IPS Operator (IPSO) runs the instant payment system the Source PSP an
 | Calls NexusPay | Operations API | `camt.054` report, data feed, Track and Trace by UETR, Service Desk |
 | Domestic | Connectors to `source-psp` and `source-sap` | Domestic messages and settlement |
 
+**API documentation.** The contract for the PSP-facing and NexusPay-facing APIs is
+[`service/src/main/resources/static/openapi.yaml`](service/src/main/resources/static/openapi.yaml): what the service does,
+every endpoint, the security and test-mode rules, the error format, and a sample for each call (the worked example's
+EUR 100 → SGD 135 payment; the JSON samples are real responses from the NexusPay gateway's tests). Run the service and open
+`/swagger-ui.html`: the contract is the first entry, the code-generated docs the second.
+
 ## 5. Data contract
 
 Source of truth: **Nexus Message Specifications** (`2026-10-29-Nexus-Message-Specifications-final.xlsx`, Nexus Message Guidelines, all messages in draft), extracted to [`contracts/`](contracts/): `CONTRACTS.md` (required fields and reject rules per message) and one CSV per message and direction. The guidelines govern **IPSO ↔ Nexus** messages; for this PoC every IPSO also applies them to its own PSPs and SAPs, so all repos share one data model. Status legend (CPMI): **M** mandatory · **RC** recommended · **C** conditional · **O** optional · **N** must not be present (rejected).
@@ -250,6 +256,17 @@ docker run -p 8082:8082 -e DB_URL=jdbc:postgresql://<host>:5432/source_ips_opera
 - `PaymentStatus`: the pacs.002 statuses and how Nexus forwards them (ACWP becomes ACCC; PDNG is not forwarded).
 
 The `contracts/` folder and the `iso20022` package are the same in every participant repo (only the package prefix differs). When the shared rules change, update all of them together.
+
+### Build and deploy (AWS)
+Same pipeline as `source-psp`, without a UI:
+- **GitHub Actions** (`.github/workflows/ci.yml`) on every PR and push to `main` or `release/trunk`: build and test, start the
+  service and check health, Swagger, `/openapi.yaml` and `/v3/api-docs`, and validate the contract samples. `security.yml` runs
+  CodeQL (Java, Python), dependency review and an OWASP ZAP baseline scan.
+- **AWS CodeBuild** (`buildspec.yml`): builds the image, pushes it to ECR `nexuspay/source-ips-operator-backend:<commit>` and
+  writes that image into `k8s/source-ips-operator/deployment.yaml`.
+- **EKS** (`k8s/source-ips-operator/`): namespace, deployment (port 8082), service, an ExternalSecret reading
+  `source-ips-operator/database` (`url`, `username`, `password`) from Secrets Manager, and an ALB ingress for the Swagger page.
+  source-psp calls it inside the cluster at `http://source-ips-operator-backend.source-ips-operator:8082`.
 
 ## 11. Milestones
 
