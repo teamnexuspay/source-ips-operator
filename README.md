@@ -81,6 +81,12 @@ The Source IPS Operator (IPSO) runs the instant payment system the Source PSP an
 | Calls NexusPay | Operations API | `camt.054` report, data feed, Track and Trace by UETR, Service Desk |
 | Domestic | Connectors to `source-psp` and `source-sap` | Domestic messages and settlement |
 
+**API documentation.** The contract for the PSP-facing and NexusPay-facing APIs is
+[`service/src/main/resources/static/openapi.yaml`](service/src/main/resources/static/openapi.yaml): what the service does,
+every endpoint, the security and test-mode rules, the error format, and a sample for each call (the worked example's
+EUR 100 → SGD 135 payment; the JSON samples are real responses from the NexusPay gateway's tests). Run the service and open
+`/swagger-ui.html`: the contract is the first entry, the code-generated docs the second.
+
 ## 5. Data contract
 
 Source of truth: **Nexus Message Specifications** (`2026-10-29-Nexus-Message-Specifications-final.xlsx`, Nexus Message Guidelines, all messages in draft), extracted to [`contracts/`](contracts/): `CONTRACTS.md` (required fields and reject rules per message) and one CSV per message and direction. The guidelines govern **IPSO ↔ Nexus** messages; for this PoC every IPSO also applies them to its own PSPs and SAPs, so all repos share one data model. Status legend (CPMI): **M** mandatory · **RC** recommended · **C** conditional · **O** optional · **N** must not be present (rejected).

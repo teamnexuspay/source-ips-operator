@@ -33,6 +33,16 @@ management:
 springdoc:
   api-docs:
     path: /v3/api-docs
+  # The Swagger page shows the contract (openapi.yaml, with samples) first; the code-generated docs are the second entry.
+  swagger-ui:
+    urls:
+      - name: "source-ips-operator (contract)"
+        url: /openapi.yaml
+      - name: "As implemented (generated)"
+        url: /v3/api-docs
+    urls-primary-name: "source-ips-operator (contract)"
+    tags-sorter: alpha
+    try-it-out-enabled: true
 
 # Direct participant: mTLS to the NexusPay gateway and Fabric identity. Fill in per environment;
 # in the cloud, mount the certificate and key from a secret (e.g. at /etc/nexuspay/certs) and point these at it.

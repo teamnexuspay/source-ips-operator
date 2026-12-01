@@ -1,0 +1,1529 @@
+# Generated from the hub's own test gateways and contracts/samples; edit freely.
+openapi: 3.1.0
+info:
+  title: source-ips-operator API
+  version: v1
+  description: |
+    **source-ips-operator** runs the instant payment system (IPS) that the Source PSP and the Source SAP belong to. It is
+    one of the two kinds of party that connect **directly** to NexusPay (the other is the FX provider); its PSPs reach NexusPay
+    only through it (spec 11.7.1).
+
+    It does four things:
+    1. **Relays payment setup** from its PSPs to the NexusPay source gateway: countries, address types, the institutions
+       directory, quotes, fees. These are synchronous, read-only JSON calls with the same paths as NexusPay.
+    2. **Relays recipient checks:** the PSP's `acmt.023` goes to NexusPay; the `acmt.024` comes back later and is delivered to the PSP.
+    3. **Settles the first leg and forwards the payment:** on the PSP's `pacs.008` it moves the interbank amount (EUR 98.50 in
+       the worked example) from the Source PSP to the FX provider's account at the Source SAP, then sends the `pacs.008` to NexusPay.
+       When the `pacs.002` comes back it finalises the leg (`ACCC`) or reverses it (`RJCT`, `BLCK`) and delivers the `pacs.002` to the PSP.
+    4. **Answers connectivity checks** both ways (heartbeat, health).
+
+    ### Synchronous and asynchronous
+    | Kind | Calls | Answer |
+    |---|---|---|
+    | Payment setup | `GET /v1/countries`, `/address-types-and-inputs`, `/fin-insts`, `/quotes`, `/fees-and-amounts`, `/fee-formulas` | straight away, JSON |
+    | Payment processing | `POST /v1/iso20022/acmt023`, `/pacs008`, `/pacs028` | `202 ACCEPTED_FOR_PROCESSING` straight away; the business answer (`acmt.024`, `pacs.002`) arrives later at the PSP's own `/iso20022/...` endpoint (see **Webhooks**) |
+    | Deliveries from NexusPay | `POST /iso20022/acmt024`, `/pacs002`, `/admi002` | `202` once stored; then delivered on to the PSP |
+
+    `202` means *received*, not *accepted by the business*. Message IDs are deduplicated: sending the same one again is safe.
+    For a simple screen, a PSP can add `Prefer: wait=10` to its `acmt023`: the operator then holds the call for up to 10 seconds and answers
+    `200` with the `acmt.024` itself (or `202` if it has not arrived in time).
+
+    ### The worked example (spec section 5)
+    EUR 100.00 from Germany; the Source PSP keeps EUR 1.50, so EUR 98.50 is converted at 1.37740000 to SGD 135.67; the Destination PSP
+    keeps SGD 0.67 and credits exactly SGD 135.00. Banks: Source PSP `SRCPDEFFXXX`, Source SAP `SRCSDEFFXXX` (FX provider's account
+    `FXPEUR0001`), FX provider `FXPRGB2LXXX`, Destination SAP `DSTSSGSGXXX` (account `FXPSGD0001`), Destination PSP `DSTPSGSGXXX`.
+
+    ### Security
+    - **PSP ↔ operator:** mutual TLS; the client certificate identifies the PSP.
+    - **Operator ↔ NexusPay:** as the spec requires (11.7.1): mutual TLS, an OAuth2 client-credentials token bound to the certificate
+      with per-API scopes (`countries.read`, `quotes.read`, `payment.process`, …) and RFC 9421 signatures (`rsa-pss-sha512`, tag `nexus-v1`).
+
+    ### Test mode (PoC)
+    `X-Test-Mode: true` marks a test payment. The operator stores the flag on every message it relays, passes it on, echoes it in its
+    answers, and settles test payments only in a simulated book. A request about an existing message must carry the same mode (409 otherwise).
+
+    ### Errors
+    `ErrorApiResponse`: `statusCode` is always `RJCT`, with a `reasonCode`, a `name` and a `description` (no personal data).
+    `400` fails the Nexus XSD · `409` already accepted, ask with `pacs.028` · `429` honour `Retry-After` · `502`/`503`/`504` retry with backoff.
+    After a `202`, technical failures come back as `admi.002` and business failures as `pacs.002 RJCT` or a negative `acmt.024`.
+externalDocs:
+  description: 'README: role, data contract and flows'
+  url: https://github.com/teamnexuspay/source-ips-operator#readme
+servers:
+- url: /
+  description: This operator
+security:
+- mutualTLS: []
+tags:
+- name: 1. Payment setup (for PSPs)
+  description: Synchronous JSON, relayed to the NexusPay source gateway with the same paths
+- name: 2. Payment processing (for PSPs)
+  description: 'Asynchronous ISO 20022 XML: 202 now, the answer later'
+- name: 3. Deliveries from NexusPay
+  description: Called by the NexusPay gateway
+- name: 4. Connectivity
+  description: Both directions
+paths:
+  /v1/countries:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: Countries NexusPay can send to
+      description: Currencies with decimals and limits, the pacs.008 elements each destination requires, supported priorities
+        (`NORM`, `HIGH`) and the execution timeout. Relayed to NexusPay `GET /v1/countries` (scope `countries.read`); cached
+        for 300 s with an ETag.
+      parameters:
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+      - &id001
+        $ref: '#/components/parameters/TestMode'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                  - countryCode: DE
+                    name: Germany
+                    currencies:
+                    - currencyCode: EUR
+                      decimalPlaces: 2
+                      maxAmount: '100000'
+                    requiredMessageElements:
+                      pacs008: []
+                    supportedInstructionPriorities:
+                    - NORM
+                    - HIGH
+                    sla:
+                      highPaymentMaxExecutionTimeout: 60
+                      normalPaymentMaxExecutionTimeout: 60
+                  - countryCode: SG
+                    name: Singapore
+                    currencies:
+                    - currencyCode: SGD
+                      decimalPlaces: 2
+                      maxAmount: '200000'
+                    requiredMessageElements:
+                      pacs008: []
+                    supportedInstructionPriorities:
+                    - NORM
+                    - HIGH
+                    sla:
+                      highPaymentMaxExecutionTimeout: 60
+                      normalPaymentMaxExecutionTimeout: 60
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Country'
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: &id002
+                $ref: '#/components/schemas/ErrorApiResponse'
+  /v1/countries/{countryCode}:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: One country
+      description: As above, for one country.
+      parameters:
+      - &id003
+        name: countryCode
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+        example: SG
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    countryCode: SG
+                    name: Singapore
+                    currencies:
+                    - currencyCode: SGD
+                      decimalPlaces: 2
+                      maxAmount: '200000'
+                    requiredMessageElements:
+                      pacs008: []
+                    supportedInstructionPriorities:
+                    - NORM
+                    - HIGH
+                    sla:
+                      highPaymentMaxExecutionTimeout: 60
+                      normalPaymentMaxExecutionTimeout: 60
+              schema:
+                $ref: '#/components/schemas/Country'
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/countries/{countryCode}/address-types-and-inputs:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: How a recipient can be addressed in a country
+      description: Address types (mobile number, national ID, account, …) with the inputs to ask for, their regex patterns,
+        and the XPath where each value goes in the acmt.023 and pacs.008. Hidden inputs carry a fixed value to send back.
+        Relayed to NexusPay (scope `address.read`).
+      parameters:
+      - *id003
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Singapore, mobile number:
+                  value:
+                  - addressTypeId: SGMBNO
+                    addressTypeCode: MBNO
+                    countries:
+                    - SG
+                    proxyDirectoryId: PAYNOW
+                    displayOrder: 1
+                    inputs:
+                    - addressInputId: SGMBNO-1
+                      label:
+                        code: MBNO
+                        title:
+                          en: Mobile phone number, including the country code
+                      attributes:
+                        name: accountOrProxyId
+                        type: tel
+                        pattern: ^\+(?:[0-9] ?){6,14}[0-9]$
+                        placeholder: '+6581234567'
+                        required: true
+                      iso20022XPath:
+                        acmt023: /Document/IdVrfctnReq/Vrfctn/PtyAndAcctId/Acct/Prxy/Id
+                    - addressInputId: SGMBNO-2
+                      attributes:
+                        name: addressTypeCode
+                        type: hidden
+                        value: MBNO
+                        required: true
+                      iso20022XPath:
+                        acmt023: /Document/IdVrfctnReq/Vrfctn/PtyAndAcctId/Acct/Prxy/Tp/Cd
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/fin-insts/{finInstRole}:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: Directory of institutions by role
+      description: PSPs, FXPs and SAPs connected to NexusPay, 20 per page (`cursor` for the next). Relayed (scope `institutions.read`).
+      parameters:
+      - &id004
+        name: finInstRole
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - psp
+          - fxp
+          - sap
+          - any
+        example: psp
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    finInsts:
+                    - name: SRCPDEFFXXX
+                      finInstId:
+                        bicfi:
+                        - SRCPDEFFXXX
+                        lei: null
+                        otherId: null
+                      countryCode: DE
+                      roles:
+                      - psp
+                    - name: DSTPSGSGXXX
+                      finInstId:
+                        bicfi:
+                        - DSTPSGSGXXX
+                        lei: null
+                        otherId: null
+                      countryCode: SG
+                      roles:
+                      - psp
+                    nextCursor: null
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/fin-insts/any/{finInstIdType}/{finInstId}:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: One institution by identifier
+      description: By BIC, LEI or other ID. `BE019` unsupported type, `BE020` not found.
+      parameters:
+      - name: finInstIdType
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - BICFI
+          - LEI
+          - otherId
+        example: BICFI
+      - name: finInstId
+        in: path
+        required: true
+        schema:
+          type: string
+        example: DSTPSGSGXXX
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    name: DSTPSGSGXXX
+                    finInstId:
+                      bicfi:
+                      - DSTPSGSGXXX
+                      lei: null
+                      otherId: null
+                    countryCode: SG
+                    roles:
+                    - psp
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/countries/{countryCode}/fin-insts/{finInstRole}:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: Institutions in one country
+      description: A plain array, for example for a Destination PSP drop-down.
+      parameters:
+      - *id003
+      - *id004
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                  - name: DSTPSGSGXXX
+                    finInstId:
+                      bicfi:
+                      - DSTPSGSGXXX
+                      lei: null
+                      otherId: null
+                    countryCode: SG
+                    roles:
+                    - psp
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/quotes:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: FX quotes from every eligible FX provider
+      description: 'One quote per FX provider that has a relationship with this PSP, valid for 600 s. Each carries the rate,
+        the source and destination interbank amounts, the Destination PSP''s fee, exactly what the recipient gets, and the
+        two intermediary agents (the SAPs) with the FX provider''s accounts: the PSP''s pacs.008 must repeat them exactly
+        (`AM09`, `AGNT`, `RC11` otherwise). `amount` is in `amountCurrency`: the source currency to fix what is sent, the
+        destination currency to fix what arrives. Relayed to NexusPay `GET /v1/quotes` (scope `quotes.read`).'
+      parameters:
+      - name: sourceCountry
+        in: query
+        required: true
+        schema:
+          type: string
+        example: DE
+        description: ISO 3166
+      - name: sourceCurrency
+        in: query
+        required: true
+        schema:
+          type: string
+        example: EUR
+        description: ISO 4217
+      - name: destinationCountry
+        in: query
+        required: true
+        schema:
+          type: string
+        example: SG
+        description: ISO 3166
+      - name: destinationCurrency
+        in: query
+        required: true
+        schema:
+          type: string
+        example: SGD
+        description: ISO 4217
+      - name: amountCurrency
+        in: query
+        required: true
+        schema:
+          type: string
+        example: EUR
+        description: The currency `amount` is in
+      - name: amount
+        in: query
+        required: true
+        schema:
+          type: string
+        example: '98.50'
+        description: Interbank amount, after the Source PSP's own fee
+      - name: finInstIdType
+        in: query
+        required: true
+        schema:
+          type: string
+        example: BICFI
+        description: How the PSP is identified
+      - name: finInstId
+        in: query
+        required: true
+        schema:
+          type: string
+        example: SRCPDEFFXXX
+        description: The requesting PSP
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    amount: '98.50'
+                    amountCurrency: EUR
+                    destinationCountry: SG
+                    destinationCurrency: SGD
+                    quoteRequestId: ae47aa6e-1c24-4cfe-b598-d6ee2238e65b
+                    quotes:
+                    - quoteId: 04976389-5b59-4667-829f-19bb2a3ceec1
+                      issuedDateTime: '2026-11-28T09:30:01.000Z'
+                      expiryDateTime: '2026-11-28T09:40:01.000Z'
+                      fxpFinInstIdType: BICFI
+                      fxpFinInstId: FXPRGB2LXXX
+                      exchangeRate: '1.37740000'
+                      debtorAgent:
+                        interbankSettlementAmount:
+                          amount: '98.50'
+                          cappedToMaxAmount: false
+                          currency: EUR
+                      intermediaryAgent1:
+                        bic: SRCSDEFFXXX
+                      intermediaryAgent1Account:
+                        other: FXPEUR0001
+                      intermediaryAgent2:
+                        bic: DSTSSGSGXXX
+                      intermediaryAgent2Account:
+                        other: FXPSGD0001
+                      creditorAgent:
+                        chargesAmount:
+                          amount: '0.67'
+                          currency: SGD
+                        creditorAccountAmount: '135.00'
+                        interbankSettlementAmount:
+                          amount: '135.67'
+                          currency: SGD
+                    sourceCountry: DE
+                    sourceCurrency: EUR
+              schema:
+                $ref: '#/components/schemas/QuoteResponse'
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  ? /v1/fees-and-amounts/{sourceCountry}/{sourceCurrency}/{destinationCountry}/{destinationCurrency}/{amountCurrency}/{amount}/{exchangeRate}
+  : get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: Amounts and fees at the PSP's own rate
+      description: 'For a PSP that provides its own FX: the settlement amounts, the Destination PSP''s fee and the net credit.
+        No quote ID. Relayed (scope `quote.read`).'
+      parameters:
+      - name: sourceCountry
+        in: path
+        required: true
+        schema:
+          type: string
+        example: DE
+      - name: sourceCurrency
+        in: path
+        required: true
+        schema:
+          type: string
+        example: EUR
+      - name: destinationCountry
+        in: path
+        required: true
+        schema:
+          type: string
+        example: SG
+      - name: destinationCurrency
+        in: path
+        required: true
+        schema:
+          type: string
+        example: SGD
+      - name: amountCurrency
+        in: path
+        required: true
+        schema:
+          type: string
+        example: EUR
+      - name: amount
+        in: path
+        required: true
+        schema:
+          type: string
+        example: '98.50'
+      - name: exchangeRate
+        in: path
+        required: true
+        schema:
+          type: string
+        example: '1.3774'
+      - name: finInstIdType
+        in: query
+        required: true
+        schema:
+          type: string
+        example: BICFI
+        description: How the PSP is identified
+      - name: finInstId
+        in: query
+        required: true
+        schema:
+          type: string
+        example: SRCPDEFFXXX
+        description: The requesting PSP
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    creditorAgent:
+                      chargesAmount:
+                        amount: '0.67'
+                        currency: SGD
+                      creditorAccountAmount: '135.00'
+                      interbankSettlementAmount:
+                        amount: '135.67'
+                        currency: SGD
+                    debtorAgent:
+                      interbankSettlementAmount:
+                        amount: '98.50'
+                        currency: EUR
+                    exchangeRate: '1.37740000'
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/fee-formulas/destination-agent-fee/{countryCode}/{currencyCode}:
+    get:
+      tags:
+      - 1. Payment setup (for PSPs)
+      summary: The Destination PSP's fee formula
+      description: A fixed and/or percentage fee, valid until the next boundary. Relayed (scope `fees.read`).
+      parameters:
+      - *id003
+      - name: currencyCode
+        in: path
+        required: true
+        schema:
+          type: string
+        example: SGD
+      - *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    countryCode: SG
+                    nominalFee:
+                      amount: '0.67'
+                      currency: SGD
+                    validTo: '2026-11-28T23:59:59+08:00'
+        '304':
+          description: Not modified (If-None-Match matched the ETag).
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema: *id002
+  /v1/iso20022/acmt023:
+    post:
+      tags:
+      - 2. Payment processing (for PSPs)
+      summary: Check a recipient (acmt.023)
+      description: 'Validates the acmt.023 against the Nexus XSD, journals it, and forwards it to NexusPay `POST /v1/iso20022/acmt023`.
+        The `acmt.024` comes back later and is delivered to the PSP''s `/iso20022/acmt024`. With `Prefer: wait=10` the operator
+        waits up to 10 s and answers `200` with the acmt.024 itself.'
+      parameters:
+      - *id001
+      - name: Prefer
+        in: header
+        schema:
+          type: string
+        example: wait=10
+        description: 'RFC 7240: wait up to n seconds for the answer'
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              mobile:
+                summary: Resolve +65 8123 4567 (PayNow)
+                value: |
+                  <?xml version='1.0' encoding='UTF-8'?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:acmt.023.001.04">
+                    <IdVrfctnReq>
+                      <Assgnmt>
+                        <MsgId>20261128NXAC23100000001SIPSDEFFXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:00.123Z</CreDtTm>
+                        <Cretr>
+                          <Pty>
+                            <Nm>Source PSP AG</Nm>
+                            <Id>
+                              <OrgId>
+                                <Othr>
+                                  <Id>SRCPDEFFXXX</Id>
+                                  <SchmeNm>
+                                    <Cd>BANK</Cd>
+                                  </SchmeNm>
+                                </Othr>
+                              </OrgId>
+                            </Id>
+                          </Pty>
+                        </Cretr>
+                        <Assgnr>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>SRCPDEFFXXX</BICFI>
+                              <PstlAdr>
+                                <Ctry>DE</Ctry>
+                              </PstlAdr>
+                            </FinInstnId>
+                          </Agt>
+                        </Assgnr>
+                        <Assgne>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>NXGWSGSGXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </Assgne>
+                      </Assgnmt>
+                      <Vrfctn>
+                        <Id>20261128SIPSDEFFXXXSRCPDEFFXXX00001</Id>
+                        <PtyAndAcctId>
+                          <Pty/>
+                          <Acct>
+                            <Prxy>
+                              <Tp>
+                                <Cd>MBNO</Cd>
+                              </Tp>
+                              <Id>+65-91234567</Id>
+                            </Prxy>
+                          </Acct>
+                          <Agt>
+                            <FinInstnId>
+                              <PstlAdr>
+                                <Ctry>SG</Ctry>
+                              </PstlAdr>
+                            </FinInstnId>
+                          </Agt>
+                        </PtyAndAcctId>
+                      </Vrfctn>
+                    </IdVrfctnReq>
+                  </Document>
+      responses:
+        '202':
+          description: Received; the acmt.024 follows.
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    reference: 20261128NXAC23100000001SIPSDEFFXXXX
+                    status: ACCEPTED_FOR_PROCESSING
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '200':
+          description: 'With Prefer: wait, the answer itself'
+          content:
+            application/xml:
+              schema:
+                type: string
+              examples:
+                Verified:
+                  value: |
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <Document xmlns="urn:iso:std:iso:20022:tech:xsd:acmt.024.001.04">
+                      <IdVrfctnRpt>
+                        <Assgnmt>
+                          <MsgId>20261128NXAC2413ZQQMKJ3NXGWSGSGXXXX</MsgId>
+                          <CreDtTm>2026-11-28T09:30:01.000Z</CreDtTm>
+                          <Assgnr>
+                            <Agt>
+                              <FinInstnId>
+                                <BICFI>NXGWSGSGXXX</BICFI>
+                              </FinInstnId>
+                            </Agt>
+                          </Assgnr>
+                          <Assgne>
+                            <Agt>
+                              <FinInstnId>
+                                <BICFI>SRCPDEFFXXX</BICFI>
+                              </FinInstnId>
+                            </Agt>
+                          </Assgne>
+                        </Assgnmt>
+                        <Rpt>
+                          <OrgnlId>20261128SIPSDEFFXXXSRCPDEFFXXX00001</OrgnlId>
+                          <Vrfctn>true</Vrfctn>
+                          <UpdtdPtyAndAcctId>
+                            <Pty>
+                              <Nm>Tan Wei Ling</Nm>
+                            </Pty>
+                            <Acct>
+                              <Id>
+                                <Othr>
+                                  <Id>1234567890</Id>
+                                </Othr>
+                              </Id>
+                            </Acct>
+                            <Agt>
+                              <FinInstnId>
+                                <BICFI>DSTPSGSGXXX</BICFI>
+                              </FinInstnId>
+                            </Agt>
+                          </UpdtdPtyAndAcctId>
+                        </Rpt>
+                      </IdVrfctnRpt>
+                    </Document>
+        '400': &id005
+          description: 'Fails the Nexus XSD: nothing is processed.'
+          content:
+            application/json:
+              examples:
+                XSD failure:
+                  value:
+                    statusCode: RJCT
+                    reasonCode: TE001
+                    name: INVALID_REQUEST
+                    description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
+              schema: *id002
+        '409': &id006
+          description: 'Already accepted and still processing: ask with pacs.028, don''t resend.'
+          content:
+            application/json:
+              schema: *id002
+        '429': &id007
+          description: 'Too many requests: honour Retry-After.'
+        '503': &id008
+          description: 'NexusPay or the ledger is unavailable: retry with backoff (Message IDs are deduplicated).'
+  /v1/iso20022/pacs008:
+    post:
+      tags:
+      - 2. Payment processing (for PSPs)
+      summary: 'Send a payment (pacs.008): settles the first leg, then forwards'
+      description: 'In order: validate the XSD; reject a duplicate Message ID or UETR; check the quote is in the PSP''s request
+        (`QtId`, rate, `FXAgt`, `IntrmyAgt1/2`); set `AccptncDtTm` (starts the 60-second clock); **settle the first leg**
+        (debit the Source PSP''s settlement account by `IntrBkSttlmAmt`, credit the FX provider''s account at the Source SAP,
+        reversible until the pacs.002); forward to NexusPay `POST /v1/iso20022/pacs008` (scope `payment.process`). If the
+        PSP''s account is short, nothing is forwarded and a `pacs.002 RJCT AM04` is delivered. The final `pacs.002` arrives
+        at the PSP''s `/iso20022/pacs002`.'
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              worked:
+                summary: EUR 100.00 → SGD 135.00 (interbank EUR 98.50 at 1.37740000)
+                value: |
+                  <?xml version='1.0' encoding='UTF-8'?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13">
+                    <FIToFICstmrCdtTrf>
+                      <GrpHdr>
+                        <MsgId>20261128NXPS08100000001SIPSDEFFXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:00.123Z</CreDtTm>
+                        <NbOfTxs>1</NbOfTxs>
+                        <SttlmInf>
+                          <SttlmMtd>CLRG</SttlmMtd>
+                          <ClrSys>
+                            <Cd>TIP</Cd>
+                          </ClrSys>
+                        </SttlmInf>
+                      </GrpHdr>
+                      <CdtTrfTxInf>
+                        <PmtId>
+                          <EndToEndId>E2E-20261128-0001</EndToEndId>
+                          <UETR>3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c</UETR>
+                        </PmtId>
+                        <PmtTpInf>
+                          <InstrPrty>NORM</InstrPrty>
+                        </PmtTpInf>
+                        <IntrBkSttlmAmt Ccy="EUR">98.50</IntrBkSttlmAmt>
+                        <IntrBkSttlmDt>2026-11-28</IntrBkSttlmDt>
+                        <AddtlDtTm>
+                          <AccptncDtTm>2026-11-28T09:30:00.123Z</AccptncDtTm>
+                        </AddtlDtTm>
+                        <InstdAmt Ccy="EUR">100.00</InstdAmt>
+                        <AgrdRate>
+                          <UnitCcy>EUR</UnitCcy>
+                          <QtdCcy>SGD</QtdCcy>
+                          <PreAgrdXchgRate>1.37740000</PreAgrdXchgRate>
+                          <QtId>a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d</QtId>
+                          <FXAgt>
+                            <FinInstnId>
+                              <BICFI>FXPRGB2LXXX</BICFI>
+                            </FinInstnId>
+                          </FXAgt>
+                        </AgrdRate>
+                        <ChrgBr>DEBT</ChrgBr>
+                        <ChrgsInf>
+                          <Amt Ccy="EUR">1.50</Amt>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>SRCPDEFFXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </ChrgsInf>
+                        <ChrgsInf>
+                          <Amt Ccy="SGD">0.67</Amt>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>DSTPSGSGXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </ChrgsInf>
+                        <InstgAgt>
+                          <FinInstnId>
+                            <BICFI>SRCPDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstgAgt>
+                        <InstdAgt>
+                          <FinInstnId>
+                            <BICFI>SRCSDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstdAgt>
+                        <IntrmyAgt1>
+                          <FinInstnId>
+                            <BICFI>SRCSDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </IntrmyAgt1>
+                        <IntrmyAgt1Acct>
+                          <Id>
+                            <Othr>
+                              <Id>FXPEUR0001</Id>
+                            </Othr>
+                          </Id>
+                        </IntrmyAgt1Acct>
+                        <IntrmyAgt2>
+                          <FinInstnId>
+                            <BICFI>DSTSSGSGXXX</BICFI>
+                          </FinInstnId>
+                        </IntrmyAgt2>
+                        <IntrmyAgt2Acct>
+                          <Id>
+                            <Othr>
+                              <Id>FXPSGD0001</Id>
+                            </Othr>
+                          </Id>
+                        </IntrmyAgt2Acct>
+                        <Dbtr>
+                          <Nm>Anna Schmidt</Nm>
+                          <PstlAdr>
+                            <TwnNm>Berlin</TwnNm>
+                            <Ctry>DE</Ctry>
+                          </PstlAdr>
+                        </Dbtr>
+                        <DbtrAcct>
+                          <Id>
+                            <IBAN>DE89370400440532013000</IBAN>
+                          </Id>
+                        </DbtrAcct>
+                        <DbtrAgt>
+                          <FinInstnId>
+                            <BICFI>SRCPDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </DbtrAgt>
+                        <CdtrAgt>
+                          <FinInstnId>
+                            <BICFI>DSTPSGSGXXX</BICFI>
+                          </FinInstnId>
+                        </CdtrAgt>
+                        <Cdtr>
+                          <Nm>Tan Wei Ling</Nm>
+                          <PstlAdr>
+                            <TwnNm>Singapore</TwnNm>
+                            <Ctry>SG</Ctry>
+                          </PstlAdr>
+                        </Cdtr>
+                        <CdtrAcct>
+                          <Id>
+                            <Othr>
+                              <Id>1234567890</Id>
+                            </Othr>
+                          </Id>
+                        </CdtrAcct>
+                        <Purp>
+                          <Cd>GDDS</Cd>
+                        </Purp>
+                        <RmtInf>
+                          <Ustrd>Invoice 4711</Ustrd>
+                        </RmtInf>
+                      </CdtTrfTxInf>
+                    </FIToFICstmrCdtTrf>
+                  </Document>
+      responses:
+        '202': &id009
+          description: Received and stored; the business answer comes later.
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    reference: 20261128NXPS08100000001SIPSDEFFXXXX
+                    status: ACCEPTED_FOR_PROCESSING
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400': *id005
+        '409': *id006
+        '429': *id007
+        '503': *id008
+  /v1/iso20022/pacs028:
+    post:
+      tags:
+      - 2. Payment processing (for PSPs)
+      summary: Ask for a payment's status (pacs.028)
+      description: For a payment with no final status yet. Forwarded to NexusPay; the answer is a `pacs.002` (ACCC, RJCT,
+        BLCK or PDNG) delivered to the PSP.
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              status:
+                summary: Status of the worked example's payment
+                value: |
+                  <?xml version='1.0' encoding='UTF-8'?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.028.001.06">
+                    <FIToFIPmtStsReq>
+                      <GrpHdr>
+                        <MsgId>20261128NXPS28100000001SIPSDEFFXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:00.123Z</CreDtTm>
+                      </GrpHdr>
+                      <TxInf>
+                        <OrgnlUETR>3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c</OrgnlUETR>
+                      </TxInf>
+                    </FIToFIPmtStsReq>
+                  </Document>
+      responses:
+        '202': *id009
+        '400': *id005
+        '409': *id006
+        '429': *id007
+        '503': *id008
+  /iso20022/acmt024:
+    post:
+      tags:
+      - 3. Deliveries from NexusPay
+      summary: Recipient check answered (acmt.024)
+      description: 'Matched to the PSP''s acmt.023 by `OrgnlId`, then delivered to that PSP (and to a waiting `Prefer: wait`
+        call). Authenticated by the NexusPay gateway''s client certificate. Answered `202` once journaled; a `4xx` is final
+        for NexusPay, a `5xx` makes it retry.'
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              verified:
+                summary: 'Verified: Tan Wei Ling (shown masked to the sender)'
+                value: |
+                  <?xml version="1.0" encoding="UTF-8"?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:acmt.024.001.04">
+                    <IdVrfctnRpt>
+                      <Assgnmt>
+                        <MsgId>20261128NXAC2413ZQQMKJ3NXGWSGSGXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:01.000Z</CreDtTm>
+                        <Assgnr>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>NXGWSGSGXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </Assgnr>
+                        <Assgne>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>SRCPDEFFXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </Assgne>
+                      </Assgnmt>
+                      <Rpt>
+                        <OrgnlId>20261128SIPSDEFFXXXSRCPDEFFXXX00001</OrgnlId>
+                        <Vrfctn>true</Vrfctn>
+                        <UpdtdPtyAndAcctId>
+                          <Pty>
+                            <Nm>Tan Wei Ling</Nm>
+                          </Pty>
+                          <Acct>
+                            <Id>
+                              <Othr>
+                                <Id>1234567890</Id>
+                              </Othr>
+                            </Id>
+                          </Acct>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>DSTPSGSGXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </UpdtdPtyAndAcctId>
+                      </Rpt>
+                    </IdVrfctnRpt>
+                  </Document>
+      responses:
+        '202': *id009
+        '400': *id005
+  /iso20022/pacs002:
+    post:
+      tags:
+      - 3. Deliveries from NexusPay
+      summary: Payment status (pacs.002)
+      description: '`ACCC` finalises the first leg; `RJCT` or `BLCK` reverses it (the FX provider''s account is debited and
+        the PSP''s credited back). Then delivered to the PSP. A destination `ACWP` arrives as `ACCC`; `PDNG` is never sent.
+        Authenticated by the NexusPay gateway''s client certificate. Answered `202` once journaled; a `4xx` is final for NexusPay,
+        a `5xx` makes it retry.'
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              accc:
+                summary: Accepted and credited
+                value: |
+                  <?xml version="1.0" encoding="UTF-8"?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.002.001.15">
+                    <FIToFIPmtStsRpt>
+                      <GrpHdr>
+                        <MsgId>20261128NXPS0215UVMDCBQNXGWDEFFXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:05.000Z</CreDtTm>
+                      </GrpHdr>
+                      <TxInfAndSts>
+                        <OrgnlGrpInf>
+                          <OrgnlMsgId>20261128NXPS08100000001SIPSDEFFXXXX</OrgnlMsgId>
+                          <OrgnlMsgNmId>pacs.008.001.13</OrgnlMsgNmId>
+                          <OrgnlCreDtTm>2026-11-28T09:30:00.123Z</OrgnlCreDtTm>
+                        </OrgnlGrpInf>
+                        <OrgnlEndToEndId>E2E-20261128-0001</OrgnlEndToEndId>
+                        <OrgnlUETR>3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c</OrgnlUETR>
+                        <TxSts>ACCC</TxSts>
+                        <FctvIntrBkSttlmDt>
+                          <Dt>2026-11-28</Dt>
+                        </FctvIntrBkSttlmDt>
+                        <InstgAgt>
+                          <FinInstnId>
+                            <BICFI>NXGWDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstgAgt>
+                        <InstdAgt>
+                          <FinInstnId>
+                            <BICFI>SRCPDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstdAgt>
+                      </TxInfAndSts>
+                    </FIToFIPmtStsRpt>
+                  </Document>
+              rjct:
+                summary: 'Rejected: duplicate (DUPL)'
+                value: |
+                  <?xml version="1.0" encoding="UTF-8"?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.002.001.15">
+                    <FIToFIPmtStsRpt>
+                      <GrpHdr>
+                        <MsgId>20261128NXPS0212YVRZ5Y4NXGWDEFFXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:05.000Z</CreDtTm>
+                      </GrpHdr>
+                      <TxInfAndSts>
+                        <OrgnlGrpInf>
+                          <OrgnlMsgId>20261128NXPS08100000001SIPSDEFFXXXX</OrgnlMsgId>
+                          <OrgnlMsgNmId>pacs.008.001.13</OrgnlMsgNmId>
+                          <OrgnlCreDtTm>2026-11-28T09:30:00.123Z</OrgnlCreDtTm>
+                        </OrgnlGrpInf>
+                        <OrgnlEndToEndId>E2E-20261128-0001</OrgnlEndToEndId>
+                        <OrgnlUETR>3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c</OrgnlUETR>
+                        <TxSts>RJCT</TxSts>
+                        <StsRsnInf>
+                          <Rsn>
+                            <Cd>DUPL</Cd>
+                          </Rsn>
+                        </StsRsnInf>
+                        <InstgAgt>
+                          <FinInstnId>
+                            <BICFI>NXGWDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstgAgt>
+                        <InstdAgt>
+                          <FinInstnId>
+                            <BICFI>SRCPDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstdAgt>
+                      </TxInfAndSts>
+                    </FIToFIPmtStsRpt>
+                  </Document>
+      responses:
+        '202': *id009
+        '400': *id005
+  /iso20022/admi002:
+    post:
+      tags:
+      - 3. Deliveries from NexusPay
+      summary: Technical rejection (admi.002)
+      description: A message the operator sent was rejected after its 202 (`FF01`, `FF02`, `AG09`, `DS28`; `RltdRef` is that
+        Message ID). Journaled and passed to the PSP if the message was the PSP's. Authenticated by the NexusPay gateway's
+        client certificate. Answered `202` once journaled; a `4xx` is final for NexusPay, a `5xx` makes it retry.
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              ag09:
+                summary: Correlation failure
+                value: |
+                  <?xml version='1.0' encoding='UTF-8'?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:admi.002.001.01">
+                    <admi.002.001.01>
+                      <RltdRef>
+                        <Ref>20261128NXPS02100000001DIPSSGSGXXXX</Ref>
+                      </RltdRef>
+                      <Rsn>
+                        <RjctgPtyRsn>AG09</RjctgPtyRsn>
+                        <RjctnDtTm>2026-11-28T09:30:00.123Z</RjctnDtTm>
+                        <RsnDesc>Correlation: /Document/FIToFIPmtStsRpt/TxInfAndSts/OrgnlUETR - no outstanding pacs.008</RsnDesc>
+                      </Rsn>
+                    </admi.002.001.01>
+                  </Document>
+      responses:
+        '202': *id009
+        '400': *id005
+  /v1/connectivity/heartbeat:
+    get:
+      tags:
+      - 4. Connectivity
+      summary: Is the operator up?
+      description: Liveness, including whether NexusPay answers. NexusPay calls it too.
+      responses:
+        '200':
+          description: Up
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    status: UP
+                    nexus: UP
+                    time: '2026-11-28T09:30:00.000Z'
+        '503':
+          description: Degraded
+  /v1/connectivity/health:
+    post:
+      tags:
+      - 4. Connectivity
+      summary: End-to-end check
+      description: Runs a request through every security layer (mTLS, and towards NexusPay OAuth and signatures) and echoes
+        the message back.
+      requestBody:
+        content:
+          application/json:
+            example:
+              message: ping
+      responses:
+        '200':
+          description: Echo
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    message: ping
+                    time: '2026-11-28T09:30:00.000Z'
+webhooks:
+  PSP acmt024:
+    post:
+      summary: 'POST {psp}/iso20022/acmt024: acmt.024 to the PSP: the recipient check''s answer'
+      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Test-Mode` of
+        the original message. Retried on network errors and 5xx.
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              example:
+                summary: Example
+                value: |
+                  <?xml version="1.0" encoding="UTF-8"?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:acmt.024.001.04">
+                    <IdVrfctnRpt>
+                      <Assgnmt>
+                        <MsgId>20261128NXAC2413ZQQMKJ3NXGWSGSGXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:01.000Z</CreDtTm>
+                        <Assgnr>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>NXGWSGSGXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </Assgnr>
+                        <Assgne>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>SRCPDEFFXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </Assgne>
+                      </Assgnmt>
+                      <Rpt>
+                        <OrgnlId>20261128SIPSDEFFXXXSRCPDEFFXXX00001</OrgnlId>
+                        <Vrfctn>true</Vrfctn>
+                        <UpdtdPtyAndAcctId>
+                          <Pty>
+                            <Nm>Tan Wei Ling</Nm>
+                          </Pty>
+                          <Acct>
+                            <Id>
+                              <Othr>
+                                <Id>1234567890</Id>
+                              </Othr>
+                            </Id>
+                          </Acct>
+                          <Agt>
+                            <FinInstnId>
+                              <BICFI>DSTPSGSGXXX</BICFI>
+                            </FinInstnId>
+                          </Agt>
+                        </UpdtdPtyAndAcctId>
+                      </Rpt>
+                    </IdVrfctnRpt>
+                  </Document>
+      responses:
+        '202':
+          description: Received by the PSP
+  PSP pacs002:
+    post:
+      summary: 'POST {psp}/iso20022/pacs002: pacs.002 to the PSP: the payment''s final status'
+      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Test-Mode` of
+        the original message. Retried on network errors and 5xx.
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              example:
+                summary: Example
+                value: |
+                  <?xml version="1.0" encoding="UTF-8"?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.002.001.15">
+                    <FIToFIPmtStsRpt>
+                      <GrpHdr>
+                        <MsgId>20261128NXPS0215UVMDCBQNXGWDEFFXXXX</MsgId>
+                        <CreDtTm>2026-11-28T09:30:05.000Z</CreDtTm>
+                      </GrpHdr>
+                      <TxInfAndSts>
+                        <OrgnlGrpInf>
+                          <OrgnlMsgId>20261128NXPS08100000001SIPSDEFFXXXX</OrgnlMsgId>
+                          <OrgnlMsgNmId>pacs.008.001.13</OrgnlMsgNmId>
+                          <OrgnlCreDtTm>2026-11-28T09:30:00.123Z</OrgnlCreDtTm>
+                        </OrgnlGrpInf>
+                        <OrgnlEndToEndId>E2E-20261128-0001</OrgnlEndToEndId>
+                        <OrgnlUETR>3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c</OrgnlUETR>
+                        <TxSts>ACCC</TxSts>
+                        <FctvIntrBkSttlmDt>
+                          <Dt>2026-11-28</Dt>
+                        </FctvIntrBkSttlmDt>
+                        <InstgAgt>
+                          <FinInstnId>
+                            <BICFI>NXGWDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstgAgt>
+                        <InstdAgt>
+                          <FinInstnId>
+                            <BICFI>SRCPDEFFXXX</BICFI>
+                          </FinInstnId>
+                        </InstdAgt>
+                      </TxInfAndSts>
+                    </FIToFIPmtStsRpt>
+                  </Document>
+      responses:
+        '202':
+          description: Received by the PSP
+  PSP admi002:
+    post:
+      summary: 'POST {psp}/iso20022/admi002: admi.002 to the PSP: a technical rejection of its message'
+      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Test-Mode` of
+        the original message. Retried on network errors and 5xx.
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            examples:
+              example:
+                summary: Example
+                value: |
+                  <?xml version='1.0' encoding='UTF-8'?>
+                  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:admi.002.001.01">
+                    <admi.002.001.01>
+                      <RltdRef>
+                        <Ref>20261128NXPS02100000001DIPSSGSGXXXX</Ref>
+                      </RltdRef>
+                      <Rsn>
+                        <RjctgPtyRsn>AG09</RjctgPtyRsn>
+                        <RjctnDtTm>2026-11-28T09:30:00.123Z</RjctnDtTm>
+                        <RsnDesc>Correlation: /Document/FIToFIPmtStsRpt/TxInfAndSts/OrgnlUETR - no outstanding pacs.008</RsnDesc>
+                      </Rsn>
+                    </admi.002.001.01>
+                  </Document>
+      responses:
+        '202':
+          description: Received by the PSP
+components:
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS
+      description: The client certificate identifies the PSP (or the NexusPay gateway).
+  parameters:
+    TestMode:
+      name: X-Test-Mode
+      in: header
+      required: false
+      schema:
+        type: string
+        enum:
+        - 'true'
+        - 'false'
+      description: 'PoC test mode: `true` for a test payment. Stored on the message and passed on; echoed in the answer.'
+  schemas:
+    ErrorApiResponse:
+      type: object
+      required:
+      - statusCode
+      - reasonCode
+      properties:
+        statusCode:
+          type: string
+          const: RJCT
+        reasonCode:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+    Accepted:
+      type: object
+      properties:
+        status:
+          type: string
+          const: ACCEPTED_FOR_PROCESSING
+        reference:
+          type: string
+          description: The Message ID received
+    Money:
+      type: object
+      properties:
+        amount:
+          type: string
+        currency:
+          type: string
+    Country:
+      type: object
+      properties:
+        countryCode:
+          type: string
+        name:
+          type: string
+        currencies:
+          type: array
+          items:
+            type: object
+            properties:
+              currencyCode:
+                type: string
+              decimalPlaces:
+                type: integer
+              maxAmount:
+                type: string
+              minAmount:
+                type: string
+        requiredMessageElements:
+          type: object
+        supportedInstructionPriorities:
+          type: array
+          items:
+            type: string
+            enum:
+            - NORM
+            - HIGH
+        sla:
+          type: object
+          properties:
+            highPaymentMaxExecutionTimeout:
+              type: integer
+            normalPaymentMaxExecutionTimeout:
+              type: integer
+    Agent:
+      type: object
+      properties:
+        bic:
+          type: string
+        lei:
+          type: string
+        other:
+          type: string
+    Quote:
+      type: object
+      properties:
+        quoteId:
+          type: string
+        issuedDateTime:
+          type: string
+          format: date-time
+        expiryDateTime:
+          type: string
+          format: date-time
+        fxpFinInstIdType:
+          type: string
+        fxpFinInstId:
+          type: string
+        exchangeRate:
+          type: string
+        debtorAgent:
+          type: object
+        intermediaryAgent1:
+          $ref: '#/components/schemas/Agent'
+        intermediaryAgent1Account:
+          type: object
+        intermediaryAgent2:
+          $ref: '#/components/schemas/Agent'
+        intermediaryAgent2Account:
+          type: object
+        creditorAgent:
+          type: object
+          properties:
+            interbankSettlementAmount:
+              $ref: '#/components/schemas/Money'
+            chargesAmount:
+              $ref: '#/components/schemas/Money'
+            creditorAccountAmount:
+              type: string
+    QuoteResponse:
+      type: object
+      properties:
+        quoteRequestId:
+          type: string
+        sourceCountry:
+          type: string
+        sourceCurrency:
+          type: string
+        destinationCountry:
+          type: string
+        destinationCurrency:
+          type: string
+        amountCurrency:
+          type: string
+        amount:
+          type: string
+        quotes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Quote'
