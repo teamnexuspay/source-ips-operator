@@ -7,32 +7,40 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 /**
- * Calls the NexusPay source gateway. Mutual TLS when {@code nexuspay.gateway.ssl-bundle} names a bundle: the gateway
- * identifies this operator by its client certificate.
+ * Calls the NexusPay source gateway. Retries 429 (honouring Retry-After), 502, 503, 504 and no answer, with exponential
+ * backoff; every call is safe to repeat (messages are deduplicated by Message ID, service requests by Idempotency-Key).
  *
- * <p>The spec also asks for an OAuth2 token bound to the certificate and RFC 9421 signatures. The NexusPay gateway does
- * not check either yet; when it does, add them in {@link #send}.
+ * <p>Prototype security: plain HTTP by default; mutual TLS when {@code nexuspay.gateway.ssl-bundle} names a bundle.
+ * The spec's OAuth2 token and RFC 9421 signatures (11.7.1) are left out of the prototype.
  */
 @Component
 public class NexusGatewayClient {
 
-    /** Header that marks a PoC test message (see the PoC guide); passed on unchanged. */
-    public static final String TEST_MODE = "X-Test-Mode";
+    private static final Logger log = LoggerFactory.getLogger(NexusGatewayClient.class);
+
+    /** Marks a demo request (a demo session upstream): settled in the DEMO book and passed on unchanged. No header: live. */
+    public static final String DEMO_MODE = "X-Demo-Mode";
 
     /** What the gateway answered. Header names are lower case. */
     public record Response(int status, byte[] body, Map<String, String> headers) {
         public boolean ok() { return status / 100 == 2; }
         public Optional<String> header(String name) { return Optional.ofNullable(headers.get(name.toLowerCase())); }
+        public String text() { return new String(body, StandardCharsets.UTF_8); }
     }
 
     /** The gateway could not be reached or did not answer in time. */
@@ -40,66 +48,116 @@ public class NexusGatewayClient {
         public UnavailableException(String message, Throwable cause) { super(message, cause); }
     }
 
+    /**
+     * Only NexusPay API paths under /v1, with plain path segments and a plain query: a relayed path can never leave the
+     * gateway's API (no "..", no encoded slashes or dots, no other host).
+     */
+    private static final Pattern SAFE_PATH = Pattern.compile("/v1(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+(\\?[A-Za-z0-9._~%&=+-]*)?");
     private static final String[] PASSED_BACK = {"content-type", "etag", "cache-control", "retry-after"};
 
     private final HttpClient http;
     private final String base;
-    private final Duration timeout;
+    private final NexusPayProperties.Gateway gateway;
     private final boolean mockDownstream;
 
+    @Autowired
     public NexusGatewayClient(NexusPayProperties properties, ObjectProvider<SslBundles> sslBundles,
                               @Value("${source-ips.mock-downstream:false}") boolean mockDownstream) {
-        NexusPayProperties.Gateway gateway = properties.gateway();
+        this(properties, sslBundles::getObject, mockDownstream);
+    }
+
+    public NexusGatewayClient(NexusPayProperties properties, Supplier<SslBundles> sslBundles) {
+        this(properties, sslBundles, false);
+    }
+
+    private NexusGatewayClient(NexusPayProperties properties, Supplier<SslBundles> sslBundles, boolean mockDownstream) {
+        this.gateway = properties.gateway();
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(gateway.timeout());
         if (StringUtils.hasText(gateway.sslBundle())) {
-            builder.sslContext(sslBundles.getObject().getBundle(gateway.sslBundle()).createSslContext());
+            builder.sslContext(sslBundles.get().getBundle(gateway.sslBundle()).createSslContext());
         }
         this.http = builder.build();
         this.base = gateway.baseUrl().toString().replaceAll("/+$", "");
-        this.timeout = gateway.timeout();
         this.mockDownstream = mockDownstream;
     }
 
-    /** A payment setup call; {@code pathAndQuery} is the same as NexusPay's, e.g. {@code /v1/quotes?...}. */
+    /** A GET: payment setup, operations and report downloads. {@code pathAndQuery} is NexusPay's, e.g. {@code /v1/quotes?...}. */
     public Response get(String pathAndQuery, Map<String, String> headers) {
-        URI target = uri(pathAndQuery);
-        if (mockDownstream) {
-            return mockResponse(200, "{\"mock\":true,\"path\":\"" + pathAndQuery + "\"}");
-        }
-        HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(timeout).GET()
-                .header("Accept", "application/json");
-        headers.forEach((k, v) -> { if (v != null) request.header(k, v); });
-        return send(request.build());
+        Map<String, String> h = new HashMap<>(headers);
+        h.putIfAbsent("Accept", "application/json");
+        return exchange("GET", pathAndQuery, null, null, h);
     }
 
     /** An ISO 20022 message, e.g. {@code post("/v1/iso20022/pacs008", xml, false)}. */
-    public Response post(String path, byte[] xml, boolean testMode) {
-        URI target = uri(path);
+    public Response post(String path, byte[] xml, boolean demoMode) {
+        return exchange("POST", path, xml, "application/xml", demoMode ? Map.of(DEMO_MODE, "true") : Map.of());
+    }
+
+    /** A JSON request, e.g. a service request. */
+    public Response postJson(String path, byte[] json, Map<String, String> headers) {
+        return exchange("POST", path, json, "application/json", headers);
+    }
+
+    private Response exchange(String method, String pathAndQuery, byte[] body, String contentType, Map<String, String> headers) {
+        URI uri = uri(pathAndQuery);
         if (mockDownstream) {
-            return mockResponse(202, "{\"status\":\"ACCEPTED_FOR_PROCESSING\",\"mock\":true}");
+            String mockBody = method.equals("GET")
+                    ? "{\"mock\":true,\"path\":\"" + pathAndQuery + "\"}"
+                    : "{\"status\":\"ACCEPTED_FOR_PROCESSING\",\"mock\":true}";
+            int status = method.equals("GET") ? 200 : 202;
+            return new Response(status, mockBody.getBytes(StandardCharsets.UTF_8),
+                    Map.of("content-type", "application/json", "cache-control", "no-store"));
         }
-        HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(timeout)
-                .header("Content-Type", "application/xml")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(xml));
-        if (testMode) {
-            request.header(TEST_MODE, "true");
+        int attempts = Math.max(0, gateway.retries()) + 1;
+        for (int attempt = 1; ; attempt++) {
+            HttpRequest.Builder b = HttpRequest.newBuilder(uri).timeout(gateway.timeout())
+                    .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body));
+            if (contentType != null) {
+                b.header("Content-Type", contentType);
+            }
+            headers.forEach((k, v) -> { if (v != null) b.header(k, v); });
+            Response r;
+            try {
+                r = send(b.build());
+            } catch (UnavailableException e) {
+                if (attempt >= attempts) {
+                    throw e;
+                }
+                pause(backoff(attempt));
+                continue;
+            }
+            if (attempt < attempts && (r.status() == 429 || r.status() == 502 || r.status() == 503 || r.status() == 504)) {
+                log.info("NexusPay answered {} to {} {}; retrying", r.status(), method, uri.getPath().replaceAll("[\\r\\n]", "_"));
+                pause(r.header("retry-after").map(NexusGatewayClient::seconds).orElse(backoff(attempt)));
+                continue;
+            }
+            return r;
         }
-        return send(request.build());
     }
 
-    private static Response mockResponse(int status, String body) {
-        return new Response(status, body.getBytes(StandardCharsets.UTF_8),
-                Map.of("content-type", "application/json", "cache-control", "no-store"));
+    private static Duration backoff(int attempt) {
+        return Duration.ofMillis(250L << (attempt - 1));
     }
 
-    /**
-     * Only NexusPay API paths under /v1, with plain path segments and a plain query: a PSP's relayed path can never
-     * leave the gateway's API (no "..", no encoded slashes, no other host).
-     */
-    private static final Pattern SAFE_PATH = Pattern.compile(
-            "/v1(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+(\\?[A-Za-z0-9._~%&=+-]*)?");
+    /** Retry-After in seconds, capped at 5 so a PSP is never kept waiting long. */
+    private static Duration seconds(String retryAfter) {
+        try {
+            return Duration.ofSeconds(Math.min(5, Math.max(0, Long.parseLong(retryAfter.trim()))));
+        } catch (NumberFormatException e) {
+            return Duration.ofSeconds(1);
+        }
+    }
+
+    private static void pause(Duration d) {
+        try {
+            Thread.sleep(d);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new UnavailableException("interrupted", e);
+        }
+    }
 
     private URI uri(String pathAndQuery) {
         if (!SAFE_PATH.matcher(pathAndQuery).matches() || pathAndQuery.contains("..") || pathAndQuery.contains("%2")) {
@@ -111,7 +169,7 @@ public class NexusGatewayClient {
     private Response send(HttpRequest request) {
         try {
             HttpResponse<byte[]> r = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            Map<String, String> headers = new java.util.HashMap<>();
+            Map<String, String> headers = new HashMap<>();
             for (String name : PASSED_BACK) {
                 r.headers().firstValue(name).ifPresent(v -> headers.put(name, v));
             }

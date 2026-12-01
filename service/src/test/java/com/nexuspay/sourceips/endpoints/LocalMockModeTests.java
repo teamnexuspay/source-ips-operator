@@ -21,7 +21,8 @@ import org.springframework.test.context.TestPropertySource;
 @ActiveProfiles("local")
 @TestPropertySource(properties = {
         "nexuspay.gateway.base-url=http://127.0.0.1:1",
-        "nexuspay.psps.SRCPDEFFXXX=http://127.0.0.1:1"
+        "nexuspay.psps.SRCPDEFFXXX=http://127.0.0.1:1",
+        "nexuspay.source-sap.url=http://127.0.0.1:1"
 })
 class LocalMockModeTests {
 
