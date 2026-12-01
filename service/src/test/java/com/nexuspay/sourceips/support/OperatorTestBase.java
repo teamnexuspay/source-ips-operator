@@ -46,12 +46,14 @@ public abstract class OperatorTestBase {
 
     protected static final FakeHttp HUB = new FakeHttp();
     protected static final FakeHttp PSP = new FakeHttp();
+    protected static final FakeHttp SAP = new FakeHttp();
     private static final AtomicInteger SEQ = new AtomicInteger(100);
 
     @DynamicPropertySource
     static void endpoints(DynamicPropertyRegistry r) {
         r.add("nexuspay.gateway.base-url", HUB::url);
         r.add("nexuspay.psps.SRCPDEFFXXX", PSP::url);
+        r.add("nexuspay.source-sap.url", SAP::url);
     }
 
     @Autowired
@@ -66,6 +68,7 @@ public abstract class OperatorTestBase {
     void resetFakes() {
         HUB.reset();
         PSP.reset();
+        SAP.reset();
         setupCache.clear();
     }
 

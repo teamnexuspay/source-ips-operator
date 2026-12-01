@@ -18,7 +18,7 @@ class NexusGatewayClientTest {
 
     private NexusGatewayClient client(int retries) {
         var props = new NexusPayProperties("SIPSDEFFXXX", "TIP",
-                new NexusPayProperties.Gateway(URI.create(hub.url()), null, Duration.ofSeconds(2), retries), Map.of(), null);
+                new NexusPayProperties.Gateway(URI.create(hub.url()), null, Duration.ofSeconds(2), retries), Map.of(), null, null);
         return new NexusGatewayClient(props, () -> null);
     }
 

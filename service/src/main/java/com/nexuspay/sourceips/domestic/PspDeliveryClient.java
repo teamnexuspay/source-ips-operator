@@ -41,8 +41,13 @@ public class PspDeliveryClient {
             log.warn("No URL for PSP {}: {} {} kept in the journal, not delivered", pspBic, endpoint, info.msgId());
             return;
         }
-        URI target = URI.create(base.get().toString().replaceAll("/+$", "") + "/iso20022/" + endpoint);
-        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, pspBic, info, xml, testMode));
+        deliverTo(base.get(), pspBic, endpoint, info, xml, testMode);
+    }
+
+    /** To a participant at {@code base} (a PSP or the SAP); returns at once. */
+    public void deliverTo(URI base, String bic, String endpoint, MessageInfo info, byte[] xml, boolean testMode) {
+        URI target = URI.create(base.toString().replaceAll("/+$", "") + "/iso20022/" + endpoint);
+        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, bic, info, xml, testMode));
     }
 
     /** To every configured PSP, e.g. an admi.004 availability notice. */

@@ -137,6 +137,41 @@ class SettlementEndToEndTests extends OperatorTestBase {
     }
 
     @Test
+    void theSourceSapReviewsBeforeNexusPayAndIsToldTheResult() {
+        int seq = nextSeq();
+        UUID uetr = UUID.randomUUID();
+        post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", seq, uetr), Map.of());
+        SAP.await(path("/iso20022/pacs008", uetr.toString()));
+        HUB.await(path("/v1/iso20022/pacs008", uetr.toString()));
+        post("/iso20022/pacs002", sample("pacs.002.001.15_outbound.xml", seq, uetr), Map.of());
+        SAP.await(path("/iso20022/pacs002", uetr.toString()));
+    }
+
+    @Test
+    void aSapRejectionReleasesTheFundsAndTellsThePsp() {
+        int seq = nextSeq();
+        UUID uetr = UUID.randomUUID();
+        BigDecimal psp0 = psp(Book.LIVE), fxp0 = fxp(Book.LIVE);
+        SAP.once(new Answer(200, sample("pacs.002.001.15_outbound.xml", seq, uetr).replace("<TxSts>ACCC</TxSts>",
+                "<TxSts>RJCT</TxSts><StsRsnInf><Rsn><Cd>RR04</Cd></Rsn></StsRsnInf>"), "application/xml", Map.of()));
+        assertEquals(202, post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", seq, uetr), Map.of()).statusCode());
+        assertTrue(PSP.await(path("/iso20022/pacs002", uetr.toString())).body().contains("<Cd>RR04</Cd>"));
+        HUB.none(path("/v1/iso20022/pacs008", uetr.toString()), 300);
+        assertEquals(psp0, psp(Book.LIVE));
+        assertEquals(fxp0, fxp(Book.LIVE));
+        assertEquals("NONE", status(uetr));
+    }
+
+    @Test
+    void aSilentSapIsATimeout() {
+        UUID uetr = UUID.randomUUID();
+        SAP.down = true;
+        post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), uetr), Map.of());
+        assertTrue(PSP.await(path("/iso20022/pacs002", uetr.toString())).body().contains("<Cd>AB06</Cd>"));
+        HUB.none(path("/v1/iso20022/pacs008", uetr.toString()), 300);
+    }
+
+    @Test
     void chasesAPaymentWithNoFinalStatus() {
         UUID uetr = UUID.randomUUID();
         post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), uetr), Map.of());

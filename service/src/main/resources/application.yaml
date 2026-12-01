@@ -69,6 +69,11 @@ nexuspay:
     status-request-interval: 60s
     max-status-requests: 5
     check-every-ms: 15000
+  # The Source SAP reviews each payment before NexusPay and is told the result. Empty url: the operator accepts for it.
+  source-sap:
+    bic: SRCSDEFFXXX
+    url: ${SOURCE_SAP_URL:}
+    timeout: 5s
   # Daily camt.054 reconciliation for yesterday (UTC); "-" turns it off.
   reconciliation:
     cron: "0 30 1 * * *"

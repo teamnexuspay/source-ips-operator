@@ -113,7 +113,7 @@ public class NexusGatewayClient {
                 continue;
             }
             if (attempt < attempts && (r.status() == 429 || r.status() == 502 || r.status() == 503 || r.status() == 504)) {
-                log.info("NexusPay answered {} to {} {}; retrying", r.status(), method, uri.getPath());
+                log.info("NexusPay answered {} to {} {}; retrying", r.status(), method, uri.getPath().replaceAll("[\\r\\n]", "_"));
                 pause(r.header("retry-after").map(NexusGatewayClient::seconds).orElse(backoff(attempt)));
                 continue;
             }

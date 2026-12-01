@@ -6,7 +6,7 @@
 
 Part of the **NexusPay** proof of concept: a multilateral instant cross-border payment scheme that implements the BIS Innovation Hub **Project Nexus** specification on **Hyperledger Fabric**. Each participant in a Nexus payment is a separate repository.
 
-**Status:** specification, ready for implementation · **Owner:** NexusPay Technical Operator · **Contact:** teamnexuspay@gmail.com
+**Status:** prototype implemented (all functions below, with tests); production security (OAuth2, RFC 9421) not in the prototype · **Owner:** NexusPay Technical Operator · **Contact:** teamnexuspay@gmail.com
 
 ---
 
@@ -39,6 +39,7 @@ sequenceDiagram
     SP->>SP: 1. Debit Sender €100 (keeps €1.50 fee)
     SP->>SI: 2. pacs.008
     SI->>SS: 3. Settle €98.50: Source PSP → FXP's EUR account
+    SS-->>SI: Review for its customer the FXP, accept (spec 11.4.2 steps 5–7)
     SI->>N: 4. Forward pacs.008 to the Source Gateway
     N->>N: 5. Look up quote, apply 1.3774 → S$135.67, transform agents
     N->>DI: 6. Forward pacs.008 to the Destination IPS
@@ -62,9 +63,9 @@ The Source IPS Operator (IPSO) runs the instant payment system the Source PSP an
 
 1. Relay Payment Setup API calls from its PSPs to NexusPay (or expose an adapted domestic version).
 2. Forward `acmt.023` to NexusPay and route `acmt.024` back to the requesting PSP.
-3. Receive the PSP's `pacs.008`, validate it, **generate a UETR** if the domestic format lacks one, and translate to the Nexus format if the domestic scheme is not ISO 20022.
-4. **Step 3:** settle the source leg immediately: debit the Source PSP and credit the FXP's account at the Source SAP (€98.50 in the example), or reserve per the 4-step / 5-step model in spec 11.4.5.
-5. **Step 4:** hand the `pacs.008` to its NexusPay Gateway instead of finishing it locally; deliver the returned `pacs.002` to the Source PSP and finalise or reverse the source leg.
+3. Receive the PSP's `pacs.008`, validate it, **generate a UETR** if the domestic format lacks one, and translate to the Nexus format if the domestic scheme is not ISO 20022. *(Here the domestic scheme is ISO 20022 already and the Nexus XSD requires the UETR, so the operator only makes the message its own: its Message ID, `AccptncDtTm`, `ClrSys`.)*
+4. **Step 3:** settle the source leg immediately: debit the Source PSP and credit the FXP's account at the Source SAP (€98.50 in the example), and have the Source SAP review it for the FXP, watching its response time (4-step model, spec 11.4.2; settlement models in 11.4.5).
+5. **Step 4:** hand the `pacs.008` to its NexusPay Gateway instead of finishing it locally; deliver the returned `pacs.002` to the Source PSP and the Source SAP and finalise or reverse the source leg. Never cancel on its own after an uncertain submission: retry, then investigate with `pacs.028` (spec 11.4.4).
 6. Send and answer `pacs.028` status requests (the two directions are independent); publish availability with `admi.004`; send `admi.002` for messages it cannot correlate or process.
 7. **Share its reference data with Nexus:** participant directory (PSPs and SAPs, BIC/LEI/clearing IDs and their format regex), supported address types and proxies, purpose-code requirements and limits, kept current through onboarding and the Service Desk.
 8. Host its own Heartbeat and Health-check endpoints; poll NexusPay's.
@@ -169,7 +170,7 @@ An XSD failure is refused at the gateway with **HTTP 400**; after **HTTP 202**, 
 | Character set | Restricted Latin set (CPMI). Identifiers must not start/end with `/` or contain `//`. |
 | Timing | The NexusPay chaincode enforces a **60-second** end-to-end window for a payment. Every hop must respond well inside it. |
 | Fees | Fully transparent: debit amount, effective FX rate, Destination PSP deducted fee (computed in advance) and credit amount are known before the Sender confirms. |
-| Security (direct connections) | mTLS with OAuth2 client credentials bound to the certificate, per-API scopes, RFC 9421 message signatures (`rsa-pss-sha512`), `Content-Digest: sha-512`. On NexusPay the client certificate maps to a Fabric MSP identity. |
+| Security (direct connections) | Spec: mTLS with OAuth2 client credentials bound to the certificate, per-API scopes, RFC 9421 message signatures (`rsa-pss-sha512`), `Content-Digest: sha-512`. On NexusPay the client certificate maps to a Fabric MSP identity. **Prototype:** mTLS only (the NexusPay gateway identifies callers by their certificate); OAuth2 and RFC 9421 come later. |
 | Async semantics | `202 Accepted` means "received for processing", never "payment succeeded". The business answer arrives later as its own message. An XSD failure is refused with **HTTP 400**. |
 | Personal data | Keep it out of logs and reports; operations APIs never return personal data. |
 
@@ -181,10 +182,10 @@ Java 25 service; a direct Fabric participant. The stack is the same in every Nex
 |---|---|
 | Language | **Java 25** (LTS); records, sealed types and virtual threads are fine to use. |
 | Build | **Gradle 9.4** through the wrapper (`./gradlew`), Kotlin DSL, versions in `gradle/libs.versions.toml`. No Maven. |
-| Framework | **Spring Boot 4.1** (Spring Framework 7): web, validation, actuator, security. |
+| Framework | **Spring Boot 4.1** (Spring Framework 7): web MVC, validation, actuator, JDBC, scheduling. |
 | ISO 20022 | The `iso20022` package in the service (see below): Java classes generated from the 17 Nexus XSDs in `contracts/xsd` with JAXB 4, plus XSD validation and the Nexus rules. |
-| Calls to NexusPay | Spring `RestClient` over **mTLS** (Spring Boot SSL bundles), OAuth2 client credentials (`spring-boot-starter-oauth2-client`), RFC 9421 signatures (`rsa-pss-sha512`) and `Content-Digest: sha-512` written with the JDK's `java.security`. |
-| Fabric | Hyperledger **Fabric Gateway client for Java** `org.hyperledger.fabric:fabric-gateway` 1.7.x, with an explicit gRPC transport (`io.grpc:grpc-netty-shaded`), which recent releases require. Used with this organisation's MSP identity for ledger reads such as Track and Trace and quotes. Fabric CA issues the identities. |
+| Calls to NexusPay | JDK `HttpClient` over **mTLS** (a Spring Boot SSL bundle), retrying 429/502/503/504 with backoff. OAuth2 and RFC 9421 signatures: not in the prototype. |
+| Fabric | Ledger reads (Track and Trace, the data feed, camt.054) go through the NexusPay gateway's Operations API, which reads the same Fabric record by UETR. The Fabric Gateway client for Java (`fabric-gateway` 1.7.x, gRPC) is on the classpath for direct reads later; the prototype does not use it. |
 | Data | PostgreSQL 18 with Flyway migrations. |
 | Tests | JUnit 5, Testcontainers (PostgreSQL), and contract tests that replay `contracts/samples`. |
 | Local run | Docker Compose (`compose.yaml`). |
@@ -210,17 +211,22 @@ source-ips-operator/
 │   ├── src/main/java/com/nexuspay/sourceips/
 │   │   ├── SourceIpsOperatorApplication.java
 │   │   ├── iso20022/       # Nexus ISO 20022 code (same in every repo): XsdValidator, IsoXml, MessageIds, ExchangeRates, ...
-│   │   ├── config/         # XsdValidator bean
+│   │   ├── config/         # XsdValidator, Clock, settings, scheduling
 │   │   ├── nexus/          # GET /api/nexus/messages: wiring check
-│   │   ├── gatewayclient/  # mTLS + OAuth2 + RFC 9421 client for the NexusPay gateway
-│   │   ├── endpoints/      # hosted receiving endpoints + heartbeat/health
-│   │   ├── settlement/     # simulated domestic IPS ledger (PSP and SAP accounts)
-│   │   ├── translation/    # domestic <-> ISO 20022 mapping, code tables
-│   │   └── operations/     # camt.054 reconciliation, data feed, track and trace (Fabric reads)
+│   │   ├── gatewayclient/  # NexusPay client (mTLS, retries), settings
+│   │   ├── endpoints/      # PSP-facing APIs, deliveries from NexusPay, setup relay + cache, heartbeat/health
+│   │   ├── journal/        # message_log (dedup, routing), Message ID sequence
+│   │   ├── participants/   # directory of this IPS's PSPs and SAPs
+│   │   ├── settlement/     # simulated IPS ledger (LIVE and TEST books), pacs.028 status chasing
+│   │   ├── domestic/       # delivery to the PSPs, Source SAP review and notification
+│   │   ├── translation/    # making messages the operator's own, messages it writes, field reading
+│   │   └── operations/     # /ops: availability (admi.004), Track and Trace, data feed, Service Desk, camt.054 reconciliation
 │   ├── src/main/resources/
 │   │   ├── application.yaml
-│   │   └── db/migration/V1__message_log.sql   # audit log of every ISO 20022 message
-│   └── src/test/java/...       # iso20022 tests over contracts/samples + full start with Testcontainers
+│   │   ├── static/openapi.yaml   # the API contract shown on the Swagger page
+│   │   └── db/migration/   # V1 message log, V2 routing, V3 settlement, participants, availability, reconciliation
+│   └── src/test/java/...       # unit tests, contract tests over contracts/samples, and end-to-end tests against a
+│                               # fake NexusPay gateway, PSP and SAP (Testcontainers PostgreSQL)
 └── docs/
 ```
 
@@ -258,16 +264,38 @@ docker run -p 8082:8082 -e DB_URL=jdbc:postgresql://<host>:5432/source_ips_opera
 The `contracts/` folder and the `iso20022` package are the same in every participant repo (only the package prefix differs). When the shared rules change, update all of them together.
 
 ### Running it
-What is implemented: the payment setup relay, `acmt023` (with `Prefer: wait`), `pacs008`, `pacs028`, the deliveries from
-NexusPay (`acmt024`, `pacs002`, `admi002`) and their delivery on to the PSP, heartbeat and health. Every message is
-journaled in `message_log`; a repeated Message ID is answered `202` and not forwarded twice. Settlement of the first leg
-comes next.
+**What is implemented** (each with end-to-end tests):
+
+| Flow (README 6) | How |
+|---|---|
+| Setup relay | `GET /v1/countries…`, `/fin-insts…`, `/quotes`, `/fees-and-amounts…`, `/fee-formulas…` passed to NexusPay; reference data cached (`max-age` or 300 s, never quotes), `If-None-Match` → 304 |
+| Resolution relay | `acmt023` forwarded; `acmt024` back to the PSP, or answered in the same call with `Prefer: wait=n` (≤ 10 s) |
+| Payment | member check (403 AG01) → journal (duplicate Message ID → 202, not resent) → **settle leg 1** (LIVE or TEST book) → **Source SAP review** → operator's Message ID, `AccptncDtTm`, `ClrSys` → NexusPay → `pacs.002`: ACCC final, RJCT/BLCK reversed (not DUPL) → SAP and PSP told |
+| Refused before NexusPay | `pacs.002 RJCT` to the PSP: AM04 funds, AC01 account, AM03 currency, the SAP's reason, AB06 SAP silent |
+| Exceptions | NexusPay 4xx: leg reversed, PSP may resend; no answer: 503, leg stays pending; no final status after 90 s: `pacs.028` (up to 5, one a minute); unmatched delivery: `admi.002 AG09`; `admi.002` from NexusPay passed to the PSP |
+| Operations (`/ops`) | `admi.004` availability both ways (sent from `/ops/availability`, received at `/iso20022/admi004` and passed to the PSPs), participants, settlement book and legs, Track and Trace, data feed, Service Desk, `camt.054` reconciliation (daily 01:30 UTC and on demand) |
+| Connectivity | heartbeat (503 when NexusPay is down) and health |
+
+The Swagger page (`/swagger-ui.html`) documents every call with samples.
 
 | Setting | Env var | Default |
 |---|---|---|
+| `nexuspay.operator-bic` | `OPERATOR_BIC` | `SIPSDEFFXXX` |
 | `nexuspay.gateway.base-url` | `NEXUS_GATEWAY_URL` | `http://localhost:8443` |
-| `nexuspay.gateway.ssl-bundle` | `NEXUS_SSL_BUNDLE` | empty (plain HTTP, local only) |
+| `nexuspay.gateway.ssl-bundle` | `NEXUS_SSL_BUNDLE` | empty: plain HTTP, local runs against a fake only |
 | `nexuspay.psps.<BIC>` | `SOURCE_PSP_URL` for `SRCPDEFFXXX` | `http://localhost:8081` |
+| `nexuspay.source-sap.url` | `SOURCE_SAP_URL` | empty: the operator accepts for the SAP |
+| `nexuspay.settlement.*` | | pacs.028 after 90 s, every 60 s, at most 5 |
+| `nexuspay.reconciliation.cron` | | `0 30 1 * * *` UTC; `-` turns it off |
+
+**Against the real NexusPay gateway, mutual TLS is needed even in the prototype:** the gateway identifies each caller by its
+client certificate's fingerprint (`clientCertSha256` in its config) and delivers answers to the `endpoint` registered there. So:
+issue this operator a client certificate, register its fingerprint and this service's base URL in the gateway's config, mount
+the certificate, key and gateway CA and set `spring.ssl.bundle.pem.nexuspay.*` (commented in `application.yaml`) with
+`NEXUS_SSL_BUNDLE=nexuspay`.
+
+**Simulated book:** `SRCPDEFFXXX` (Source PSP, EUR 1,000,000) and `FXPEUR0001` (the FXP's account at the Source SAP) in both
+LIVE and TEST; add accounts and participants with a Flyway migration.
 
 ### Build and deploy (AWS)
 Same pipeline as `source-psp`, without a UI:
@@ -282,17 +310,18 @@ Same pipeline as `source-psp`, without a UI:
 
 ## 11. Milestones
 
-1. Simulated domestic ledger with Source PSP and Source SAP accounts.
-2. Gateway client with full security stack against a mock.
-3. Setup and acmt relay.
-4. pacs.008 → settlement → NexusPay → pacs.002 loop.
-5. Exceptions, connectivity checks and daily reconciliation.
+1. ✅ Simulated domestic ledger with Source PSP and Source SAP accounts (LIVE and TEST books).
+2. ✅ Gateway client against a mock (mTLS and retries; OAuth2 and RFC 9421 after the prototype).
+3. ✅ Setup and acmt relay.
+4. ✅ pacs.008 → settlement → Source SAP review → NexusPay → pacs.002 loop.
+5. ✅ Exceptions, connectivity checks, availability and daily reconciliation.
+6. Next: run against the real NexusPay gateway (mTLS identity registered there), and source-psp's connector to this service.
 
 ## 12. Acceptance criteria (definition of done)
 
-- All submissions to NexusPay are signed, validated against the inbound XSD and acknowledged with `202`.
-- Source-leg settlement is reversed on every RJCT, with no stuck funds.
-- Daily `camt.054` reconciles to zero differences against its journal.
+- All submissions to NexusPay are validated against the inbound XSD and acknowledged with `202` (signed after the prototype).
+- Source-leg settlement is reversed on every RJCT, with no stuck funds; an uncertain submission stays pending and is chased, never cancelled.
+- Daily `camt.054` reconciles against the ledger by UETR; any difference is listed as a break (`/ops/reconciliation/{date}`).
 - Heartbeat and Health check work in both directions.
 
 ## 13. References

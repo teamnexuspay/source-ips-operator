@@ -15,13 +15,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param gateway        the NexusPay source gateway
  * @param psps           each member PSP's base URL by BIC; NexusPay's answers are delivered to {@code <url>/iso20022/<message>}
  * @param settlement     when to chase a payment with no final status
+ * @param sourceSap      the Source SAP, which reviews each payment before it goes to NexusPay (spec 11.4.2 steps 5-7)
  */
 @ConfigurationProperties("nexuspay")
 public record NexusPayProperties(@DefaultValue("SIPSDEFFXXX") String operatorBic,
                                  @DefaultValue("TIP") String clearingSystem,
                                  @DefaultValue Gateway gateway,
                                  Map<String, URI> psps,
-                                 @DefaultValue Settlement settlement) {
+                                 @DefaultValue Settlement settlement,
+                                 @DefaultValue SourceSap sourceSap) {
 
     /**
      * @param baseUrl   e.g. https://gateway.nexuspay.example:8443
@@ -40,6 +42,14 @@ public record NexusPayProperties(@DefaultValue("SIPSDEFFXXX") String operatorBic
     public record Settlement(@DefaultValue("90s") Duration statusRequestAfter,
                              @DefaultValue("60s") Duration statusRequestInterval,
                              @DefaultValue("5") int maxStatusRequests) { }
+
+    /**
+     * @param bic     the Source SAP's BIC (it holds the FX providers' accounts)
+     * @param url     its base URL; it reviews at {@code <url>/iso20022/pacs008} and is told the result at
+     *                {@code <url>/iso20022/pacs002}. Empty: this operator accepts for it (the prototype's simulated SAP).
+     * @param timeout how long the review may take before the payment is rejected (AB06)
+     */
+    public record SourceSap(@DefaultValue("SRCSDEFFXXX") String bic, String url, @DefaultValue("5s") Duration timeout) { }
 
     /** The PSP's base URL, matching the BIC without regard to case. */
     public Optional<URI> psp(String bic) {

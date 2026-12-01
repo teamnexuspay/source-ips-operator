@@ -1,6 +1,7 @@
 package com.nexuspay.sourceips.endpoints;
 
 import com.nexuspay.sourceips.domestic.PspDeliveryClient;
+import com.nexuspay.sourceips.domestic.SapConnector;
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
 import com.nexuspay.sourceips.gatewayclient.NexusPayProperties;
 import com.nexuspay.sourceips.iso20022.NexusMessage;
@@ -45,10 +46,12 @@ public class NexusDeliveriesController {
     private final NexusGatewayClient nexus;
     private final NexusPayProperties properties;
     private final AvailabilityLog availability;
+    private final SapConnector sap;
 
     public NexusDeliveriesController(IsoMessages iso, MessageJournal journal, PspDeliveryClient psps, LookupWaiters waiters,
                                      SettlementLedger ledger, OutboundTranslator translator, MessageBuilder builder,
-                                     NexusGatewayClient nexus, NexusPayProperties properties, AvailabilityLog availability) {
+                                     NexusGatewayClient nexus, NexusPayProperties properties, AvailabilityLog availability,
+                                     SapConnector sap) {
         this.iso = iso;
         this.journal = journal;
         this.psps = psps;
@@ -59,6 +62,7 @@ public class NexusDeliveriesController {
         this.nexus = nexus;
         this.properties = properties;
         this.availability = availability;
+        this.sap = sap;
     }
 
     @PostMapping(path = "/iso20022/acmt024", consumes = {"application/xml", "text/xml"})
@@ -77,8 +81,10 @@ public class NexusDeliveriesController {
         Optional<Original> original = journal.paymentByUetr(info.uetr()).or(() -> journal.byMsgId(info.ref()));
         Supplier<byte[]> forPsp = () -> journal.pspMsgIdFor(info.ref())
                 .map(id -> translator.mapBack(NexusMessage.PACS_002_OUTBOUND, xml, id, "OrgnlGrpInf", "OrgnlMsgId")).orElse(xml);
+        boolean test = original.map(Original::testMode).orElse(IsoMessages.testMode(testMode));
         return receive("pacs002", info, original, xml, testMode, forPsp, () -> {
             settle(info, xml);
+            sap.notify(info, xml, test); // the SAP finalises or reverses the FX provider's credit
             return false;
         });
     }

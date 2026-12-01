@@ -1,6 +1,7 @@
 package com.nexuspay.sourceips.endpoints;
 
 import com.nexuspay.sourceips.domestic.PspDeliveryClient;
+import com.nexuspay.sourceips.domestic.SapConnector;
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
 import com.nexuspay.sourceips.iso20022.NexusMessage;
 import com.nexuspay.sourceips.journal.MessageJournal;
@@ -48,10 +49,11 @@ public class PspMessagesController {
     private final SettlementLedger ledger;
     private final MessageBuilder builder;
     private final PspDeliveryClient psps;
+    private final SapConnector sap;
 
     public PspMessagesController(IsoMessages iso, MessageJournal journal, NexusGatewayClient nexus, LookupWaiters waiters,
                                  ParticipantDirectory participants, OutboundTranslator translator, SettlementLedger ledger,
-                                 MessageBuilder builder, PspDeliveryClient psps) {
+                                 MessageBuilder builder, PspDeliveryClient psps, SapConnector sap) {
         this.iso = iso;
         this.journal = journal;
         this.nexus = nexus;
@@ -61,6 +63,7 @@ public class PspMessagesController {
         this.ledger = ledger;
         this.builder = builder;
         this.psps = psps;
+        this.sap = sap;
     }
 
     /** Recipient check. With {@code Prefer: wait=n} (n ≤ 10) the acmt.024 is answered here with 200 if it comes in time. */
@@ -96,8 +99,9 @@ public class PspMessagesController {
     }
 
     /**
-     * A payment (spec steps 2-4): settle the first leg, then forward. If the PSP's account cannot pay, nothing is
-     * forwarded and the PSP gets a pacs.002 RJCT (AM04 funds, AC01 unknown account, AM03 currency). If NexusPay
+     * A payment (spec 11.4.2): settle the first leg, have the Source SAP review it, then forward. If the PSP's account
+     * cannot pay or the SAP rejects, nothing is forwarded and the PSP gets a pacs.002 RJCT (AM04 funds, AC01 unknown
+     * account, AM03 currency, or the SAP's reason). If NexusPay
      * refuses it, the leg is reversed; if NexusPay cannot be reached, the leg stays pending (the payment may have
      * arrived) and is chased with pacs.028.
      */
@@ -118,18 +122,32 @@ public class PspMessagesController {
                 fxpAccount, amount, currency, info.msgId());
         if (outcome.refused()) {
             log.info("pacs.008 {} refused before NexusPay: {}", info.msgId(), outcome);
-            byte[] rjct = builder.pacs002Reject(info.msgId(), d.text("GrpHdr", "CreDtTm"), d.text("PmtId", "EndToEndId"),
-                    info.uetr(), outcome.reasonCode(), info.pspBic());
-            MessageInfo r = MessageInfo.read(NexusMessage.PACS_002_OUTBOUND, rjct);
-            psps.deliver(info.pspBic(), "pacs002", r, rjct, testMode);
+            rejectToPsp(info, d, outcome.reasonCode(), testMode);
             return IsoMessages.accepted(info.msgId(), testMode);
         }
         boolean settledNow = outcome == SettlementLedger.Outcome.SETTLED;
-        ResponseEntity<Object> answer = send(NexusMessage.PACS_008_INBOUND, "pacs008", info, xml, testMode, info.pspBic());
+        OutboundTranslator.Prepared out = translator.prepare(NexusMessage.PACS_008_INBOUND, xml);
+        if (settledNow) {
+            // Spec 11.4.2 steps 5-7: the Source SAP reviews it for the FX provider; on reject, release and tell the PSP.
+            SapConnector.Review review = sap.review(out.xml(), testMode);
+            if (!review.accepted()) {
+                log.info("pacs.008 {} rejected by the Source SAP: {}", info.msgId(), review.reason());
+                ledger.reverseAndRelease(info.uetr(), "REJECTED_BY_SAP " + review.reason());
+                rejectToPsp(info, d, review.reason(), testMode);
+                return IsoMessages.accepted(info.msgId(), testMode);
+            }
+        }
+        ResponseEntity<Object> answer = send("pacs008", info, out, testMode, info.pspBic());
         if (settledNow && answer.getStatusCode().is4xxClientError()) {
             ledger.reverseAndRelease(info.uetr(), "REFUSED_BY_NEXUS_" + answer.getStatusCode().value());
         }
         return answer;
+    }
+
+    private void rejectToPsp(MessageInfo info, XmlDoc d, String reason, boolean testMode) {
+        byte[] rjct = builder.pacs002Reject(info.msgId(), d.text("GrpHdr", "CreDtTm"), d.text("PmtId", "EndToEndId"),
+                info.uetr(), reason, info.pspBic());
+        psps.deliver(info.pspBic(), "pacs002", MessageInfo.read(NexusMessage.PACS_002_OUTBOUND, rjct), rjct, testMode);
     }
 
     /** Status request for a payment with no final status yet. */
@@ -158,12 +176,11 @@ public class PspMessagesController {
         if (!journal.record(Direction.RECEIVED, info, psp, testMode, xml)) {
             return IsoMessages.accepted(info.msgId(), testMode); // a duplicate: already forwarded
         }
-        return send(message, endpoint, info, xml, testMode, psp);
+        return send(endpoint, info, translator.prepare(message, xml), testMode, psp);
     }
 
     /** Sends a journaled message on; on failure the journal entry is taken back so the PSP can send it again. */
-    private ResponseEntity<Object> send(NexusMessage message, String endpoint, MessageInfo info, byte[] xml, boolean testMode, String psp) {
-        OutboundTranslator.Prepared out = translator.prepare(message, xml);
+    private ResponseEntity<Object> send(String endpoint, MessageInfo info, OutboundTranslator.Prepared out, boolean testMode, String psp) {
         NexusGatewayClient.Response r;
         try {
             r = nexus.post("/v1/iso20022/" + endpoint, out.xml(), testMode);
