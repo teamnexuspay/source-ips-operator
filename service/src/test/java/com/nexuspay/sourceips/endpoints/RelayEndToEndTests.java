@@ -90,16 +90,16 @@ class RelayEndToEndTests extends OperatorTestBase {
         UUID uetr = UUID.randomUUID();
         String pacs008 = sample("pacs.008.001.13_inbound.xml", seq, uetr);
 
-        HttpResponse<String> r = post("/v1/iso20022/pacs008", pacs008, Map.of("X-Test-Mode", "true"));
+        HttpResponse<String> r = post("/v1/iso20022/pacs008", pacs008, Map.of("X-Demo-Mode", "true"));
         assertEquals(202, r.statusCode(), r.body());
         assertTrue(r.body().contains("ACCEPTED_FOR_PROCESSING"), r.body());
-        assertEquals("true", r.headers().firstValue("X-Test-Mode").orElse(null));
+        assertEquals("true", r.headers().firstValue("X-Demo-Mode").orElse(null));
         FakeHttp.Request forwarded = HUB.await(path("/v1/iso20022/pacs008", uetr.toString()));
         assertTrue(forwarded.body().contains(msgId("PS08", seq)), "kept the operator's own Message ID");
-        assertEquals("true", forwarded.header("x-test-mode"));
+        assertEquals("true", forwarded.header("x-demo-mode"));
 
         // The same Message ID again: answered, not forwarded twice.
-        assertEquals(202, post("/v1/iso20022/pacs008", pacs008, Map.of("X-Test-Mode", "true")).statusCode());
+        assertEquals(202, post("/v1/iso20022/pacs008", pacs008, Map.of("X-Demo-Mode", "true")).statusCode());
         HUB.none(x -> HUB.count(path("/v1/iso20022/pacs008", uetr.toString())) > 1, 500);
 
         // NexusPay's pacs.002 goes to the PSP that sent the payment, still in test mode.
@@ -107,12 +107,12 @@ class RelayEndToEndTests extends OperatorTestBase {
         assertEquals(202, post("/iso20022/pacs002", pacs002, Map.of()).statusCode());
         FakeHttp.Request delivered = PSP.await(path("/iso20022/pacs002", uetr.toString()));
         assertEquals(pacs002, delivered.body());
-        assertEquals("true", delivered.header("x-test-mode"));
+        assertEquals("true", delivered.header("x-demo-mode"));
 
         // A pacs.028 for the payment is forwarded; in the other mode it is refused.
         String pacs028 = sample("pacs.028.001.06_inbound.xml", seq, uetr);
         assertEquals(409, post("/v1/iso20022/pacs028", pacs028, Map.of()).statusCode());
-        assertEquals(202, post("/v1/iso20022/pacs028", pacs028, Map.of("X-Test-Mode", "true")).statusCode());
+        assertEquals(202, post("/v1/iso20022/pacs028", pacs028, Map.of("X-Demo-Mode", "true")).statusCode());
         HUB.await(path("/v1/iso20022/pacs028", uetr.toString()));
     }
 
@@ -165,6 +165,16 @@ class RelayEndToEndTests extends OperatorTestBase {
         assertTrue(r.body().contains("\"reasonCode\":\"TE001\""), r.body());
         // An acmt.023 sent to the pacs.008 endpoint.
         assertEquals(400, post("/v1/iso20022/pacs008", sample("acmt.023.001.04_inbound.xml", nextSeq(), UUID.randomUUID()), Map.of()).statusCode());
+        HUB.none(x -> true, 300);
+    }
+
+    @Test
+    void refusesMockRequests() {
+        HttpResponse<String> r = post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), UUID.randomUUID()),
+                Map.of("X-Test-Mode", "true"));
+        assertEquals(400, r.statusCode());
+        assertTrue(r.body().contains("MOCK_NOT_ALLOWED"), r.body());
+        assertEquals(400, get("/v1/countries", Map.of("X-Test-Mode", "true")).statusCode());
         HUB.none(x -> true, 300);
     }
 

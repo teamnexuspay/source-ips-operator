@@ -48,7 +48,7 @@ class OperationsEndToEndTests extends OperatorTestBase {
     @Test
     void listsParticipantsAndAccounts() {
         assertTrue(get("/ops/participants").body().contains("SRCPDEFFXXX"));
-        assertTrue(get("/ops/settlement/accounts?book=TEST").body().contains("FXPEUR0001"));
+        assertTrue(get("/ops/settlement/accounts?book=DEMO").body().contains("FXPEUR0001"));
         assertEquals(400, get("/ops/settlement/accounts?book=NOPE").statusCode());
     }
 

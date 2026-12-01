@@ -42,13 +42,15 @@ info:
     Plain HTTP by default; mutual TLS to NexusPay when an SSL bundle is configured. Only active member PSPs may send messages
     (`403 AG01` otherwise). The spec's OAuth2 tokens and RFC 9421 signatures (11.7.1) are not part of the prototype.
 
-    ### Test mode (PoC)
-    `X-Test-Mode: true` marks a test payment. The operator stores the flag on every message it relays, passes it on, echoes it in its
-    answers, and settles test payments only in the TEST book (LIVE balances never move). A request about an existing message must carry the same mode (409 otherwise).
+    ### Modes (PoC)
+    `X-Demo-Mode: true` marks a demo request (a demo session upstream). The operator stores the flag on every message it relays,
+    passes it on to NexusPay and back to the PSP, echoes it in its answers, and settles demo payments only in the DEMO book (LIVE
+    balances never move). No header means live. `X-Test-Mode: true` (mock) is refused with `400 TE004`: mock requests are
+    answered by the caller and must never reach the operator. A request about an existing message must carry the same mode (409 otherwise).
 
     ### Errors
     `ErrorApiResponse`: `statusCode` is always `RJCT`, with a `reasonCode`, a `name` and a `description` (no personal data).
-    `400` fails the Nexus XSD · `403` not a member PSP · `409` test mode differs from the payment's · `415` not XML ·
+    `400` fails the Nexus XSD · `403` not a member PSP · `400` X-Test-Mode (mock) · `409` demo mode differs from the payment's · `415` not XML ·
     `429` honour `Retry-After` · `502`/`503`/`504` retry with backoff (the operator itself retries NexusPay this way).
     Payments refused before NexusPay come back as a `pacs.002 RJCT`: `AM04` insufficient funds, `AC01` unknown account,
     `AM03` wrong currency, `AB06` the Source SAP did not answer, or the SAP's own reason.
@@ -86,7 +88,7 @@ paths:
         in: header
         schema:
           type: string
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -149,7 +151,7 @@ paths:
           type: string
           pattern: ^[A-Z]{2}$
         example: SG
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -198,7 +200,7 @@ paths:
           type: string
           pattern: ^[A-Z]{2}$
         example: SG
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -265,7 +267,7 @@ paths:
         in: query
         schema:
           type: string
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -325,7 +327,7 @@ paths:
         schema:
           type: string
         example: DSTPSGSGXXX
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -376,7 +378,7 @@ paths:
           - sap
           - any
         example: psp
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -469,7 +471,7 @@ paths:
           type: string
         example: SRCPDEFFXXX
         description: The requesting PSP
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -587,7 +589,7 @@ paths:
           type: string
         example: SRCPDEFFXXX
         description: The requesting PSP
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -637,7 +639,7 @@ paths:
         schema:
           type: string
         example: SGD
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       responses:
         '200':
           description: OK
@@ -668,7 +670,7 @@ paths:
         The `acmt.024` comes back later and is delivered to the PSP''s `/iso20022/acmt024`. With `Prefer: wait=10` the operator
         waits up to 10 s and answers `200` with the acmt.024 itself.'
       parameters:
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       - name: Prefer
         in: header
         schema:
@@ -842,14 +844,14 @@ paths:
       summary: 'Send a payment (pacs.008): settles the first leg, then forwards'
       description: 'In order: validate the XSD; check the PSP is an active member (`403 AG01`); answer a repeated Message
         ID with `202` without resending; **settle the first leg** (debit the Source PSP''s settlement account by `IntrBkSttlmAmt`,
-        credit the FX provider''s account at the Source SAP from `IntrmyAgt1Acct`; LIVE or TEST book); have the **Source SAP
+        credit the FX provider''s account at the Source SAP from `IntrmyAgt1Acct`; LIVE or DEMO book); have the **Source SAP
         review** it; set the operator''s Message ID, `AccptncDtTm` (starts the 60-second window) and `ClrSys`; forward to
         NexusPay. Refused before NexusPay (AM04, AC01, AM03, SAP reject or AB06): nothing is forwarded and a `pacs.002 RJCT`
         is delivered to the PSP. NexusPay refuses (4xx): the leg is reversed and the PSP may resend. NexusPay unreachable:
         `503`, the leg stays pending (never cancelled after an uncertain submission) and is chased with `pacs.028`. The final
         `pacs.002` arrives at the PSP''s `/iso20022/pacs002`.'
       parameters:
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       requestBody:
         required: true
         content:
@@ -1044,7 +1046,7 @@ paths:
       description: For a payment with no final status yet. Forwarded to NexusPay; the answer is a `pacs.002` (ACCC, RJCT,
         BLCK or PDNG) delivered to the PSP.
       parameters:
-      - $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/DemoMode'
       requestBody:
         required: true
         content:
@@ -1514,7 +1516,7 @@ paths:
       tags:
       - 5. Operations (for the IPS's staff)
       summary: Settlement book
-      description: Balances in the LIVE or TEST book.
+      description: Balances in the LIVE or DEMO book.
       responses:
         '200':
           description: OK
@@ -1539,7 +1541,7 @@ paths:
           type: string
           enum:
           - LIVE
-          - TEST
+          - DEMO
           default: LIVE
   /ops/settlement/legs/{uetr}:
     get:
@@ -1771,7 +1773,7 @@ webhooks:
   PSP acmt024:
     post:
       summary: 'POST {psp}/iso20022/acmt024: acmt.024 to the PSP: the recipient check''s answer'
-      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Test-Mode` of
+      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Demo-Mode` of
         the original message. Retried on network errors and 5xx.
       requestBody:
         required: true
@@ -1833,7 +1835,7 @@ webhooks:
   PSP pacs002:
     post:
       summary: 'POST {psp}/iso20022/pacs002: pacs.002 to the PSP: the payment''s final status'
-      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Test-Mode` of
+      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Demo-Mode` of
         the original message. Retried on network errors and 5xx.
       requestBody:
         required: true
@@ -1883,7 +1885,7 @@ webhooks:
   PSP admi002:
     post:
       summary: 'POST {psp}/iso20022/admi002: admi.002 to the PSP: a technical rejection of its message'
-      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Test-Mode` of
+      description: The operator delivers this to the PSP's own endpoint, with its client certificate and `X-Demo-Mode` of
         the original message. Retried on network errors and 5xx.
       requestBody:
         required: true
@@ -1917,8 +1919,8 @@ components:
       type: mutualTLS
       description: The client certificate identifies the PSP (or the NexusPay gateway).
   parameters:
-    TestMode:
-      name: X-Test-Mode
+    DemoMode:
+      name: X-Demo-Mode
       in: header
       required: false
       schema:
@@ -1926,7 +1928,8 @@ components:
         enum:
         - 'true'
         - 'false'
-      description: 'PoC test mode: `true` for a test payment. Stored on the message and passed on; echoed in the answer.'
+      description: 'Demo mode: `true` for a demo request (a demo session upstream). Stored on the message and passed on; echoed
+        in the answer. Absent: live.'
   schemas:
     ErrorApiResponse:
       type: object

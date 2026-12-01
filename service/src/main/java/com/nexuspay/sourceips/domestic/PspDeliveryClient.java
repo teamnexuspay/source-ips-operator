@@ -35,19 +35,19 @@ public class PspDeliveryClient {
     }
 
     /** Starts delivery; returns at once. {@code endpoint} is e.g. "pacs002". */
-    public void deliver(String pspBic, String endpoint, MessageInfo info, byte[] xml, boolean testMode) {
+    public void deliver(String pspBic, String endpoint, MessageInfo info, byte[] xml, boolean demoMode) {
         Optional<URI> base = properties.psp(pspBic);
         if (base.isEmpty()) {
             log.warn("No URL for PSP {}: {} {} kept in the journal, not delivered", pspBic, endpoint, info.msgId());
             return;
         }
-        deliverTo(base.get(), pspBic, endpoint, info, xml, testMode);
+        deliverTo(base.get(), pspBic, endpoint, info, xml, demoMode);
     }
 
     /** To a participant at {@code base} (a PSP or the SAP); returns at once. */
-    public void deliverTo(URI base, String bic, String endpoint, MessageInfo info, byte[] xml, boolean testMode) {
+    public void deliverTo(URI base, String bic, String endpoint, MessageInfo info, byte[] xml, boolean demoMode) {
         URI target = URI.create(base.toString().replaceAll("/+$", "") + "/iso20022/" + endpoint);
-        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, bic, info, xml, testMode));
+        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, bic, info, xml, demoMode));
     }
 
     /** To every configured PSP, e.g. an admi.004 availability notice. */
@@ -55,18 +55,18 @@ public class PspDeliveryClient {
         properties.pspBics().forEach(bic -> deliver(bic, endpoint, info, xml, false));
     }
 
-    private void send(URI target, String pspBic, MessageInfo info, byte[] xml, boolean testMode) {
+    private void send(URI target, String pspBic, MessageInfo info, byte[] xml, boolean demoMode) {
         HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/xml").POST(HttpRequest.BodyPublishers.ofByteArray(xml));
-        if (testMode) {
-            request.header(NexusGatewayClient.TEST_MODE, "true");
+        if (demoMode) {
+            request.header(NexusGatewayClient.DEMO_MODE, "true");
         }
         for (Duration wait : BACKOFF) {
             try {
                 Thread.sleep(wait);
                 int status = http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
                 if (status / 100 == 2) {
-                    journal.record(MessageJournal.Direction.SENT, info, pspBic, testMode, xml);
+                    journal.record(MessageJournal.Direction.SENT, info, pspBic, demoMode, xml);
                     return;
                 }
                 if (status / 100 == 4) {

@@ -17,7 +17,7 @@ public class MessageJournal {
     public enum Direction { SENT, RECEIVED }
 
     /** A message from a PSP that a later answer belongs to. */
-    public record Original(String messageName, String msgId, String pspBic, boolean testMode) { }
+    public record Original(String messageName, String msgId, String pspBic, boolean demoMode) { }
 
     private final JdbcClient jdbc;
 
@@ -26,19 +26,19 @@ public class MessageJournal {
     }
 
     /** Records a message; false if this direction already has one with the same name and Message ID (a duplicate). */
-    public boolean record(Direction direction, MessageInfo m, String pspBic, boolean testMode, byte[] xml) {
-        return insert(direction, m, m.msgId(), null, pspBic, testMode, xml);
+    public boolean record(Direction direction, MessageInfo m, String pspBic, boolean demoMode, byte[] xml) {
+        return insert(direction, m, m.msgId(), null, pspBic, demoMode, xml);
     }
 
     /** Records a message sent on to NexusPay under {@code sentMsgId}; the PSP's own ID is kept to map answers back. */
-    public boolean recordSent(MessageInfo m, String sentMsgId, String pspBic, boolean testMode, byte[] xml) {
-        return insert(Direction.SENT, m, sentMsgId, sentMsgId.equals(m.msgId()) ? null : m.msgId(), pspBic, testMode, xml);
+    public boolean recordSent(MessageInfo m, String sentMsgId, String pspBic, boolean demoMode, byte[] xml) {
+        return insert(Direction.SENT, m, sentMsgId, sentMsgId.equals(m.msgId()) ? null : m.msgId(), pspBic, demoMode, xml);
     }
 
-    private boolean insert(Direction direction, MessageInfo m, String msgId, String pspMsgId, String pspBic, boolean testMode, byte[] xml) {
+    private boolean insert(Direction direction, MessageInfo m, String msgId, String pspMsgId, String pspBic, boolean demoMode, byte[] xml) {
         return jdbc.sql("""
-                insert into message_log (direction, message_name, msg_id, uetr, ref, psp_bic, test_mode, psp_msg_id, xml)
-                values (:direction, :name, :msgId, :uetr, :ref, :psp, :testMode, :pspMsgId, :xml)
+                insert into message_log (direction, message_name, msg_id, uetr, ref, psp_bic, demo_mode, psp_msg_id, xml)
+                values (:direction, :name, :msgId, :uetr, :ref, :psp, :demoMode, :pspMsgId, :xml)
                 on conflict do nothing""")
                 .param("direction", direction.name())
                 .param("name", m.message().messageName())
@@ -46,7 +46,7 @@ public class MessageJournal {
                 .param("uetr", new SqlParameterValue(Types.OTHER, m.uetr()))
                 .param("ref", m.ref())
                 .param("psp", pspBic)
-                .param("testMode", testMode)
+                .param("demoMode", demoMode)
                 .param("pspMsgId", pspMsgId)
                 .param("xml", new String(xml, StandardCharsets.UTF_8))
                 .update() == 1;
@@ -92,7 +92,7 @@ public class MessageJournal {
     }
 
     private Optional<Original> find(String where, Map<String, Object> params) {
-        return jdbc.sql("select message_name, msg_id, psp_bic, test_mode from message_log"
+        return jdbc.sql("select message_name, msg_id, psp_bic, demo_mode from message_log"
                         + " where direction = 'RECEIVED' and psp_bic is not null and " + where + " order by id limit 1")
                 .params(params)
                 .query((rs, i) -> new Original(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4)))

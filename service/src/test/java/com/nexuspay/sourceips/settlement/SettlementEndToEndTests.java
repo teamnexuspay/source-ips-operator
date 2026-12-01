@@ -78,13 +78,13 @@ class SettlementEndToEndTests extends OperatorTestBase {
     }
 
     @Test
-    void testPaymentsUseTheTestBook() {
+    void demoPaymentsUseTheDemoBook() {
         UUID uetr = UUID.randomUUID();
-        BigDecimal live = psp(Book.LIVE), test = psp(Book.TEST);
-        post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), uetr), Map.of("X-Test-Mode", "true"));
+        BigDecimal live = psp(Book.LIVE), test = psp(Book.DEMO);
+        post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), uetr), Map.of("X-Demo-Mode", "true"));
         assertEquals(live, psp(Book.LIVE));
-        assertEquals(test.subtract(AMOUNT), psp(Book.TEST));
-        assertEquals(Book.TEST, ledger.leg(uetr).orElseThrow().book());
+        assertEquals(test.subtract(AMOUNT), psp(Book.DEMO));
+        assertEquals(Book.DEMO, ledger.leg(uetr).orElseThrow().book());
     }
 
     @Test

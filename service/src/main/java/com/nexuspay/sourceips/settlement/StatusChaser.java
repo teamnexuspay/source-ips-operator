@@ -55,7 +55,7 @@ public class StatusChaser {
             try {
                 byte[] xml = builder.pacs028(leg.uetr());
                 MessageInfo info = MessageInfo.read(NexusMessage.PACS_028_INBOUND, xml);
-                boolean test = leg.book() == SettlementLedger.Book.TEST;
+                boolean test = leg.book() == SettlementLedger.Book.DEMO;
                 NexusGatewayClient.Response r = nexus.post("/v1/iso20022/pacs028", xml, test);
                 ledger.statusRequested(leg.uetr());
                 if (r.ok()) {

@@ -84,7 +84,7 @@ The Source IPS Operator (IPSO) runs the instant payment system the Source PSP an
 
 **API documentation.** The contract for the PSP-facing and NexusPay-facing APIs is
 [`service/src/main/resources/static/openapi.yaml`](service/src/main/resources/static/openapi.yaml): what the service does,
-every endpoint, the security and test-mode rules, the error format, and a sample for each call (the worked example's
+every endpoint, the security and mode rules, the error format, and a sample for each call (the worked example's
 EUR 100 → SGD 135 payment; the JSON samples are real responses from the NexusPay gateway's tests). Run the service and open
 `/swagger-ui.html`: the contract is the first entry, the code-generated docs the second.
 
@@ -217,7 +217,7 @@ source-ips-operator/
 │   │   ├── endpoints/      # PSP-facing APIs, deliveries from NexusPay, setup relay + cache, heartbeat/health
 │   │   ├── journal/        # message_log (dedup, routing), Message ID sequence
 │   │   ├── participants/   # directory of this IPS's PSPs and SAPs
-│   │   ├── settlement/     # simulated IPS ledger (LIVE and TEST books), pacs.028 status chasing
+│   │   ├── settlement/     # simulated IPS ledger (LIVE and DEMO books), pacs.028 status chasing
 │   │   ├── domestic/       # delivery to the PSPs, Source SAP review and notification
 │   │   ├── translation/    # making messages the operator's own, messages it writes, field reading
 │   │   └── operations/     # /ops: availability (admi.004), Track and Trace, data feed, Service Desk, camt.054 reconciliation
@@ -270,7 +270,7 @@ The `contracts/` folder and the `iso20022` package are the same in every partici
 |---|---|
 | Setup relay | `GET /v1/countries…`, `/fin-insts…`, `/quotes`, `/fees-and-amounts…`, `/fee-formulas…` passed to NexusPay; reference data cached (`max-age` or 300 s, never quotes), `If-None-Match` → 304 |
 | Resolution relay | `acmt023` forwarded; `acmt024` back to the PSP, or answered in the same call with `Prefer: wait=n` (≤ 10 s) |
-| Payment | member check (403 AG01) → journal (duplicate Message ID → 202, not resent) → **settle leg 1** (LIVE or TEST book) → **Source SAP review** → operator's Message ID, `AccptncDtTm`, `ClrSys` → NexusPay → `pacs.002`: ACCC final, RJCT/BLCK reversed (not DUPL) → SAP and PSP told |
+| Payment | member check (403 AG01) → journal (duplicate Message ID → 202, not resent) → **settle leg 1** (LIVE or DEMO book) → **Source SAP review** → operator's Message ID, `AccptncDtTm`, `ClrSys` → NexusPay → `pacs.002`: ACCC final, RJCT/BLCK reversed (not DUPL) → SAP and PSP told |
 | Refused before NexusPay | `pacs.002 RJCT` to the PSP: AM04 funds, AC01 account, AM03 currency, the SAP's reason, AB06 SAP silent |
 | Exceptions | NexusPay 4xx: leg reversed, PSP may resend; no answer: 503, leg stays pending; no final status after 90 s: `pacs.028` (up to 5, one a minute); unmatched delivery: `admi.002 AG09`; `admi.002` from NexusPay passed to the PSP |
 | Operations (`/ops`) | `admi.004` availability both ways (sent from `/ops/availability`, received at `/iso20022/admi004` and passed to the PSPs), participants, settlement book and legs, Track and Trace, data feed, Service Desk, `camt.054` reconciliation (daily 01:30 UTC and on demand) |
@@ -294,8 +294,12 @@ issue this operator a client certificate, register its fingerprint and this serv
 the certificate, key and gateway CA and set `spring.ssl.bundle.pem.nexuspay.*` (commented in `application.yaml`) with
 `NEXUS_SSL_BUNDLE=nexuspay`.
 
+**Modes:** `X-Demo-Mode: true` (a demo session upstream, e.g. source-psp's `demo`/`demo`) is settled in the DEMO book and
+passed on to NexusPay and back to the PSP; no header is live. `X-Test-Mode: true` (mock) is refused with `400 TE004`: mock
+sessions are answered by their own service and never reach the operator.
+
 **Simulated book:** `SRCPDEFFXXX` (Source PSP, EUR 1,000,000) and `FXPEUR0001` (the FXP's account at the Source SAP) in both
-LIVE and TEST; add accounts and participants with a Flyway migration.
+LIVE and DEMO; add accounts and participants with a Flyway migration.
 
 ### Build and deploy (AWS)
 Same pipeline as `source-psp`, without a UI:
@@ -310,7 +314,7 @@ Same pipeline as `source-psp`, without a UI:
 
 ## 11. Milestones
 
-1. ✅ Simulated domestic ledger with Source PSP and Source SAP accounts (LIVE and TEST books).
+1. ✅ Simulated domestic ledger with Source PSP and Source SAP accounts (LIVE and DEMO books).
 2. ✅ Gateway client against a mock (mTLS and retries; OAuth2 and RFC 9421 after the prototype).
 3. ✅ Setup and acmt relay.
 4. ✅ pacs.008 → settlement → Source SAP review → NexusPay → pacs.002 loop.

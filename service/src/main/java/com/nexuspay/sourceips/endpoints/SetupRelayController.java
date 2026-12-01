@@ -30,7 +30,7 @@ public class SetupRelayController {
             "/v1/fees-and-amounts/**", "/v1/fee-formulas/**"})
     public ResponseEntity<byte[]> relay(HttpServletRequest request,
                                         @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch,
-                                        @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
+                                        @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
         String path = request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString());
         boolean cacheable = SetupCache.cacheable(path);
         Optional<NexusGatewayClient.Response> cached = cacheable ? cache.get(path) : Optional.empty();
@@ -44,7 +44,7 @@ public class SetupRelayController {
         }
         Map<String, String> headers = new HashMap<>();
         headers.put("If-None-Match", ifNoneMatch);
-        headers.put(NexusGatewayClient.TEST_MODE, testMode);
+        headers.put(NexusGatewayClient.DEMO_MODE, demoMode);
         NexusGatewayClient.Response r = nexus.get(path, headers);
         if (cacheable) {
             cache.put(path, r);

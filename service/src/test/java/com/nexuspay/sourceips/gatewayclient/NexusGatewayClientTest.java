@@ -60,6 +60,6 @@ class NexusGatewayClientTest {
         hub.fallback(Answer.json(400, "{}"));
         assertEquals(400, client(2).post("/v1/iso20022/pacs008", "<x/>".getBytes(), true).status());
         assertEquals(1, hub.received().size());
-        assertEquals("true", hub.received().getFirst().header("x-test-mode"));
+        assertEquals("true", hub.received().getFirst().header("x-demo-mode"));
     }
 }

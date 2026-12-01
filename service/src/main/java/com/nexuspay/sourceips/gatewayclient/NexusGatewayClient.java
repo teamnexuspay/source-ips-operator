@@ -32,8 +32,8 @@ public class NexusGatewayClient {
 
     private static final Logger log = LoggerFactory.getLogger(NexusGatewayClient.class);
 
-    /** Header that marks a PoC test message (see the PoC guide); passed on unchanged. */
-    public static final String TEST_MODE = "X-Test-Mode";
+    /** Marks a demo request (a demo session upstream): settled in the DEMO book and passed on unchanged. No header: live. */
+    public static final String DEMO_MODE = "X-Demo-Mode";
 
     /** What the gateway answered. Header names are lower case. */
     public record Response(int status, byte[] body, Map<String, String> headers) {
@@ -83,8 +83,8 @@ public class NexusGatewayClient {
     }
 
     /** An ISO 20022 message, e.g. {@code post("/v1/iso20022/pacs008", xml, false)}. */
-    public Response post(String path, byte[] xml, boolean testMode) {
-        return exchange("POST", path, xml, "application/xml", testMode ? Map.of(TEST_MODE, "true") : Map.of());
+    public Response post(String path, byte[] xml, boolean demoMode) {
+        return exchange("POST", path, xml, "application/xml", demoMode ? Map.of(DEMO_MODE, "true") : Map.of());
     }
 
     /** A JSON request, e.g. a service request. */

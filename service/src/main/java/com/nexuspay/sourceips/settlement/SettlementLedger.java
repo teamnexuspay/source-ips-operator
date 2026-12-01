@@ -17,14 +17,14 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * The simulated IPS ledger (README 3.4-3.5, spec step 3). A payment's first leg moves the interbank amount from the
  * Source PSP's settlement account to the FX provider's account at the Source SAP straight away and stays reversible
- * (PENDING) until NexusPay's pacs.002: ACCC makes it FINAL, RJCT or BLCK reverses it. Test payments use the TEST book.
+ * (PENDING) until NexusPay's pacs.002: ACCC makes it FINAL, RJCT or BLCK reverses it. Demo payments (X-Demo-Mode) use the DEMO book.
  */
 @Repository
 public class SettlementLedger {
 
     public enum Book {
-        LIVE, TEST;
-        public static Book of(boolean testMode) { return testMode ? TEST : LIVE; }
+        LIVE, DEMO;
+        public static Book of(boolean demoMode) { return demoMode ? DEMO : LIVE; }
     }
 
     /** What happened to a payment's first leg; the refusals carry the pacs.002 reason code. */

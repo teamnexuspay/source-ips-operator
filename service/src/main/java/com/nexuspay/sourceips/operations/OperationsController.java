@@ -168,7 +168,7 @@ public class OperationsController {
         try {
             return SettlementLedger.Book.valueOf(b.toUpperCase());
         } catch (IllegalArgumentException e) {
-            throw bad("book must be LIVE or TEST");
+            throw bad("book must be LIVE or DEMO");
         }
     }
 

@@ -47,14 +47,14 @@ public class SapConnector {
         return sap != null && sap.url() != null && !sap.url().isBlank();
     }
 
-    public Review review(byte[] pacs008, boolean testMode) {
+    public Review review(byte[] pacs008, boolean demoMode) {
         if (!configured()) {
             return Review.ACCEPTED;
         }
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base() + "/iso20022/pacs008")).timeout(sap.timeout())
                 .header("Content-Type", "application/xml").POST(HttpRequest.BodyPublishers.ofByteArray(pacs008));
-        if (testMode) {
-            b.header(NexusGatewayClient.TEST_MODE, "true");
+        if (demoMode) {
+            b.header(NexusGatewayClient.DEMO_MODE, "true");
         }
         try {
             HttpResponse<byte[]> r = http.send(b.build(), HttpResponse.BodyHandlers.ofByteArray());
@@ -77,9 +77,9 @@ public class SapConnector {
     }
 
     /** Tells the SAP the final status (pacs.002), in the background. */
-    public void notify(MessageInfo info, byte[] pacs002, boolean testMode) {
+    public void notify(MessageInfo info, byte[] pacs002, boolean demoMode) {
         if (configured()) {
-            delivery.deliverTo(URI.create(base()), sap.bic(), "pacs002", info, pacs002, testMode);
+            delivery.deliverTo(URI.create(base()), sap.bic(), "pacs002", info, pacs002, demoMode);
         }
     }
 
