@@ -25,6 +25,12 @@ spec:
           env:
             - name: PORT
               value: "8082"
+            # The NexusPay source gateway (the hub host). Set to its real address; mutual TLS needs NEXUS_SSL_BUNDLE too.
+            - name: NEXUS_GATEWAY_URL
+              value: "http://nexuspay-gateway.example.internal:8443"
+            # source-psp in this cluster (k8s/source-psp in that repo): NexusPay's answers are delivered here.
+            - name: SOURCE_PSP_URL
+              value: "http://source-psp-backend.source-psp:8080"
             # application.yaml reads DB_URL, DB_USERNAME and DB_PASSWORD.
             - name: DB_URL
               valueFrom:

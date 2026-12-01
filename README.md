@@ -257,6 +257,18 @@ docker run -p 8082:8082 -e DB_URL=jdbc:postgresql://<host>:5432/source_ips_opera
 
 The `contracts/` folder and the `iso20022` package are the same in every participant repo (only the package prefix differs). When the shared rules change, update all of them together.
 
+### Running it
+What is implemented: the payment setup relay, `acmt023` (with `Prefer: wait`), `pacs008`, `pacs028`, the deliveries from
+NexusPay (`acmt024`, `pacs002`, `admi002`) and their delivery on to the PSP, heartbeat and health. Every message is
+journaled in `message_log`; a repeated Message ID is answered `202` and not forwarded twice. Settlement of the first leg
+comes next.
+
+| Setting | Env var | Default |
+|---|---|---|
+| `nexuspay.gateway.base-url` | `NEXUS_GATEWAY_URL` | `http://localhost:8443` |
+| `nexuspay.gateway.ssl-bundle` | `NEXUS_SSL_BUNDLE` | empty (plain HTTP, local only) |
+| `nexuspay.psps.<BIC>` | `SOURCE_PSP_URL` for `SRCPDEFFXXX` | `http://localhost:8081` |
+
 ### Build and deploy (AWS)
 Same pipeline as `source-psp`, without a UI:
 - **GitHub Actions** (`.github/workflows/ci.yml`) on every PR and push to `main` or `release/trunk`: build and test, start the
