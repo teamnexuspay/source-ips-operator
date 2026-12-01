@@ -1,36 +1,16 @@
 version: 0.2
 
-# AWS CodeBuild: builds the image, pushes it to ECR and fills the image into the Kubernetes manifests.
-# Same pipeline as source-psp, without the UI (this service has none).
-env:
-  variables:
-    AWS_REGION: ap-southeast-2
-    ECR_REGISTRY: 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com
-    BACKEND_REPO: nexuspay/source-ips-operator-backend
-
 phases:
   pre_build:
     commands:
-      - echo Logging in to Amazon ECR...
-      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
-      - export COMMIT_HASH="$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c1-7)"
-      - export IMAGE_TAG="${COMMIT_HASH:-latest}"
-
+      - aws ecr get-login-password --region ap-southeast-2 | docker login --username AWS --password-stdin 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com
+      - IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
   build:
     commands:
-      - echo Building backend image...
-      - docker build -t "$ECR_REGISTRY/$BACKEND_REPO:$IMAGE_TAG" .
-
+      - docker build -t nexuspay/source-ips-operator-backend .
+      - docker tag nexuspay/source-ips-operator-backend:latest 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:$IMAGE_TAG
+      - docker tag nexuspay/source-ips-operator-backend:latest 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:latest
   post_build:
     commands:
-      - echo Pushing backend image...
-      - docker push "$ECR_REGISTRY/$BACKEND_REPO:$IMAGE_TAG"
-      - echo Writing image definitions...
-      - printf '[{"name":"source-ips-operator-backend","imageUri":"%s"}]' "$ECR_REGISTRY/$BACKEND_REPO:$IMAGE_TAG" > imagedefinitions.json
-      - echo Updating Kubernetes manifests...
-      - sed -i "s|BACKEND_IMAGE|$ECR_REGISTRY/$BACKEND_REPO:$IMAGE_TAG|g" k8s/source-ips-operator/deployment.yaml
-
-artifacts:
-  files:
-    - imagedefinitions.json
-    - k8s/**/*
+      - docker push 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:$IMAGE_TAG
+      - docker push 135002446852.dkr.ecr.ap-southeast-2.amazonaws.com/nexuspay/source-ips-operator-backend:latest
