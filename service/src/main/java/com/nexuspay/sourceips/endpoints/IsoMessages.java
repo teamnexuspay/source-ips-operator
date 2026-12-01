@@ -32,13 +32,13 @@ public class IsoMessages {
     }
 
     /** The spec's answer to an asynchronous message: received, the business answer comes later. */
-    public static ResponseEntity<Object> accepted(String msgId, boolean testMode) {
+    public static ResponseEntity<Object> accepted(String msgId, boolean demoMode) {
         return ResponseEntity.status(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
-                .header(com.nexuspay.sourceips.gatewayclient.NexusGatewayClient.TEST_MODE, String.valueOf(testMode))
+                .header(com.nexuspay.sourceips.gatewayclient.NexusGatewayClient.DEMO_MODE, String.valueOf(demoMode))
                 .body(Map.of("status", "ACCEPTED_FOR_PROCESSING", "reference", msgId));
     }
 
-    public static boolean testMode(String header) {
+    public static boolean demoMode(String header) {
         return "true".equalsIgnoreCase(header);
     }
 }

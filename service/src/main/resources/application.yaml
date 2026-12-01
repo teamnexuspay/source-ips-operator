@@ -48,16 +48,35 @@ springdoc:
     tags-sorter: alpha
     try-it-out-enabled: true
 
-# Where NexusPay and this operator's PSPs are (gatewayclient.NexusPayProperties).
+# This operator, NexusPay and its PSPs (gatewayclient.NexusPayProperties).
 nexuspay:
+  # Its BIC-11: the sender ID in every Message ID it issues. Its clearing system code goes in each pacs.008.
+  operator-bic: ${OPERATOR_BIC:SIPSDEFFXXX}
+  clearing-system: TIP
   gateway:
     base-url: ${NEXUS_GATEWAY_URL:http://localhost:8443}
     # Name of the SSL bundle below for mutual TLS; leave empty for plain HTTP (local runs only).
     ssl-bundle: ${NEXUS_SSL_BUNDLE:}
     timeout: 10s
+    # Extra attempts on 429 / 502 / 503 / 504 / no answer, with backoff (every call is safe to repeat).
+    retries: 2
   # Member PSPs by BIC: NexusPay's answers are delivered to <url>/iso20022/<message>.
   psps:
     SRCPDEFFXXX: ${SOURCE_PSP_URL:http://localhost:8081}
+  # A payment with no final status after status-request-after is chased with pacs.028.
+  settlement:
+    status-request-after: 90s
+    status-request-interval: 60s
+    max-status-requests: 5
+    check-every-ms: 15000
+  # The Source SAP reviews each payment before NexusPay and is told the result. Empty url: the operator accepts for it.
+  source-sap:
+    bic: SRCSDEFFXXX
+    url: ${SOURCE_SAP_URL:}
+    timeout: 5s
+  # Daily camt.054 reconciliation for yesterday (UTC); "-" turns it off.
+  reconciliation:
+    cron: "0 30 1 * * *"
 
 # Direct participant: mTLS to the NexusPay gateway and Fabric identity. Fill in per environment;
 # in the cloud, mount the certificate and key from a secret (e.g. at /etc/nexuspay/certs) and point these at it.
