@@ -17,7 +17,11 @@ server:
   # PORT is set by platforms such as Cloud Run; 8082 otherwise.
   port: ${PORT:8082}
   # Behind a cloud load balancer: trust X-Forwarded-* for scheme, host and client IP.
-  forward-headers-strategy: framework
+  # (Spring Boot 4.2 replaces server.forward-headers-strategy with this.)
+  request:
+    header:
+      forwarded:
+        strategy: framework
 
 management:
   endpoints:
