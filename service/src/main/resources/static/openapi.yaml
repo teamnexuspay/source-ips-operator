@@ -86,8 +86,7 @@ paths:
         in: header
         schema:
           type: string
-      - &id001
-        $ref: '#/components/parameters/TestMode'
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -134,7 +133,7 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: &id002
+              schema:
                 $ref: '#/components/schemas/ErrorApiResponse'
   /v1/countries/{countryCode}:
     get:
@@ -143,15 +142,14 @@ paths:
       summary: One country
       description: As above, for one country.
       parameters:
-      - &id003
-        name: countryCode
+      - name: countryCode
         in: path
         required: true
         schema:
           type: string
           pattern: ^[A-Z]{2}$
         example: SG
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -182,7 +180,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/countries/{countryCode}/address-types-and-inputs:
     get:
       tags:
@@ -192,8 +191,14 @@ paths:
         and the XPath where each value goes in the acmt.023 and pacs.008. Hidden inputs carry a fixed value to send back.
         Relayed to NexusPay (scope `address.read`).
       parameters:
-      - *id003
-      - *id001
+      - name: countryCode
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+        example: SG
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -236,7 +241,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/fin-insts/{finInstRole}:
     get:
       tags:
@@ -244,8 +250,7 @@ paths:
       summary: Directory of institutions by role
       description: PSPs, FXPs and SAPs connected to NexusPay, 20 per page (`cursor` for the next). Relayed (scope `institutions.read`).
       parameters:
-      - &id004
-        name: finInstRole
+      - name: finInstRole
         in: path
         required: true
         schema:
@@ -260,7 +265,7 @@ paths:
         in: query
         schema:
           type: string
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -295,7 +300,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/fin-insts/any/{finInstIdType}/{finInstId}:
     get:
       tags:
@@ -319,7 +325,7 @@ paths:
         schema:
           type: string
         example: DSTPSGSGXXX
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -343,7 +349,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/countries/{countryCode}/fin-insts/{finInstRole}:
     get:
       tags:
@@ -351,9 +358,25 @@ paths:
       summary: Institutions in one country
       description: A plain array, for example for a Destination PSP drop-down.
       parameters:
-      - *id003
-      - *id004
-      - *id001
+      - name: countryCode
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+        example: SG
+      - name: finInstRole
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - psp
+          - fxp
+          - sap
+          - any
+        example: psp
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -377,7 +400,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/quotes:
     get:
       tags:
@@ -445,7 +469,7 @@ paths:
           type: string
         example: SRCPDEFFXXX
         description: The requesting PSP
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -497,7 +521,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   ? /v1/fees-and-amounts/{sourceCountry}/{sourceCurrency}/{destinationCountry}/{destinationCurrency}/{amountCurrency}/{amount}/{exchangeRate}
   : get:
       tags:
@@ -562,7 +587,7 @@ paths:
           type: string
         example: SRCPDEFFXXX
         description: The requesting PSP
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -590,7 +615,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/fee-formulas/destination-agent-fee/{countryCode}/{currencyCode}:
     get:
       tags:
@@ -598,14 +624,20 @@ paths:
       summary: The Destination PSP's fee formula
       description: A fixed and/or percentage fee, valid until the next boundary. Relayed (scope `fees.read`).
       parameters:
-      - *id003
+      - name: countryCode
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+        example: SG
       - name: currencyCode
         in: path
         required: true
         schema:
           type: string
         example: SGD
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       responses:
         '200':
           description: OK
@@ -625,7 +657,8 @@ paths:
           description: Not found
           content:
             application/json:
-              schema: *id002
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/iso20022/acmt023:
     post:
       tags:
@@ -635,7 +668,7 @@ paths:
         The `acmt.024` comes back later and is delivered to the PSP''s `/iso20022/acmt024`. With `Prefer: wait=10` the operator
         waits up to 10 s and answers `200` with the acmt.024 itself.'
       parameters:
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       - name: Prefer
         in: header
         schema:
@@ -779,7 +812,7 @@ paths:
                         </Rpt>
                       </IdVrfctnRpt>
                     </Document>
-        '400': &id005
+        '400':
           description: 'Fails the Nexus XSD: nothing is processed.'
           content:
             application/json:
@@ -790,15 +823,17 @@ paths:
                     reasonCode: TE001
                     name: INVALID_REQUEST
                     description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
-              schema: *id002
-        '409': &id006
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+        '409':
           description: 'Already accepted and still processing: ask with pacs.028, don''t resend.'
           content:
             application/json:
-              schema: *id002
-        '429': &id007
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+        '429':
           description: 'Too many requests: honour Retry-After.'
-        '503': &id008
+        '503':
           description: 'NexusPay or the ledger is unavailable: retry with backoff (Message IDs are deduplicated).'
   /v1/iso20022/pacs008:
     post:
@@ -814,7 +849,7 @@ paths:
         `503`, the leg stays pending (never cancelled after an uncertain submission) and is chased with `pacs.028`. The final
         `pacs.002` arrives at the PSP''s `/iso20022/pacs002`.'
       parameters:
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       requestBody:
         required: true
         content:
@@ -961,7 +996,7 @@ paths:
                     </FIToFICstmrCdtTrf>
                   </Document>
       responses:
-        '202': &id009
+        '202':
           description: Received and stored; the business answer comes later.
           content:
             application/json:
@@ -972,10 +1007,29 @@ paths:
                     status: ACCEPTED_FOR_PROCESSING
               schema:
                 $ref: '#/components/schemas/Accepted'
-        '400': *id005
-        '409': *id006
-        '429': *id007
-        '503': *id008
+        '400':
+          description: 'Fails the Nexus XSD: nothing is processed.'
+          content:
+            application/json:
+              examples:
+                XSD failure:
+                  value:
+                    statusCode: RJCT
+                    reasonCode: TE001
+                    name: INVALID_REQUEST
+                    description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+        '409':
+          description: 'Already accepted and still processing: ask with pacs.028, don''t resend.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+        '429':
+          description: 'Too many requests: honour Retry-After.'
+        '503':
+          description: 'NexusPay or the ledger is unavailable: retry with backoff (Message IDs are deduplicated).'
         '403':
           description: Not an active PSP of this IPS (AG01)
           content:
@@ -990,7 +1044,7 @@ paths:
       description: For a payment with no final status yet. Forwarded to NexusPay; the answer is a `pacs.002` (ACCC, RJCT,
         BLCK or PDNG) delivered to the PSP.
       parameters:
-      - *id001
+      - $ref: '#/components/parameters/TestMode'
       requestBody:
         required: true
         content:
@@ -1014,11 +1068,40 @@ paths:
                     </FIToFIPmtStsReq>
                   </Document>
       responses:
-        '202': *id009
-        '400': *id005
-        '409': *id006
-        '429': *id007
-        '503': *id008
+        '202':
+          description: Received and stored; the business answer comes later.
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    reference: 20261128NXPS08100000001SIPSDEFFXXXX
+                    status: ACCEPTED_FOR_PROCESSING
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          description: 'Fails the Nexus XSD: nothing is processed.'
+          content:
+            application/json:
+              examples:
+                XSD failure:
+                  value:
+                    statusCode: RJCT
+                    reasonCode: TE001
+                    name: INVALID_REQUEST
+                    description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+        '409':
+          description: 'Already accepted and still processing: ask with pacs.028, don''t resend.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+        '429':
+          description: 'Too many requests: honour Retry-After.'
+        '503':
+          description: 'NexusPay or the ledger is unavailable: retry with backoff (Message IDs are deduplicated).'
   /iso20022/acmt024:
     post:
       tags:
@@ -1082,8 +1165,30 @@ paths:
                     </IdVrfctnRpt>
                   </Document>
       responses:
-        '202': *id009
-        '400': *id005
+        '202':
+          description: Received and stored; the business answer comes later.
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    reference: 20261128NXPS08100000001SIPSDEFFXXXX
+                    status: ACCEPTED_FOR_PROCESSING
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          description: 'Fails the Nexus XSD: nothing is processed.'
+          content:
+            application/json:
+              examples:
+                XSD failure:
+                  value:
+                    statusCode: RJCT
+                    reasonCode: TE001
+                    name: INVALID_REQUEST
+                    description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /iso20022/pacs002:
     post:
       tags:
@@ -1174,8 +1279,30 @@ paths:
                     </FIToFIPmtStsRpt>
                   </Document>
       responses:
-        '202': *id009
-        '400': *id005
+        '202':
+          description: Received and stored; the business answer comes later.
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    reference: 20261128NXPS08100000001SIPSDEFFXXXX
+                    status: ACCEPTED_FOR_PROCESSING
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          description: 'Fails the Nexus XSD: nothing is processed.'
+          content:
+            application/json:
+              examples:
+                XSD failure:
+                  value:
+                    statusCode: RJCT
+                    reasonCode: TE001
+                    name: INVALID_REQUEST
+                    description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /iso20022/admi002:
     post:
       tags:
@@ -1208,8 +1335,30 @@ paths:
                     </admi.002.001.01>
                   </Document>
       responses:
-        '202': *id009
-        '400': *id005
+        '202':
+          description: Received and stored; the business answer comes later.
+          content:
+            application/json:
+              examples:
+                Worked example:
+                  value:
+                    reference: 20261128NXPS08100000001SIPSDEFFXXXX
+                    status: ACCEPTED_FOR_PROCESSING
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          description: 'Fails the Nexus XSD: nothing is processed.'
+          content:
+            application/json:
+              examples:
+                XSD failure:
+                  value:
+                    statusCode: RJCT
+                    reasonCode: TE001
+                    name: INVALID_REQUEST
+                    description: 'pacs.008.001.13 inbound fails its Nexus XSD: line 1: Document: namespace , expected urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13'
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /v1/connectivity/heartbeat:
     get:
       tags:
@@ -1234,8 +1383,8 @@ paths:
       tags:
       - 4. Connectivity
       summary: End-to-end check
-      description: Proves the connection works (and the client certificate, when mutual TLS is on) and echoes
-        the message back.
+      description: Proves the connection works (and the client certificate, when mutual TLS is on) and echoes the message
+        back.
       requestBody:
         content:
           application/json:
@@ -1304,7 +1453,7 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: &id010
+              schema:
                 $ref: '#/components/schemas/ErrorApiResponse'
       requestBody:
         content:
@@ -1335,7 +1484,8 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /ops/participants:
     get:
       tags:
@@ -1357,7 +1507,8 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
   /ops/settlement/accounts:
     get:
       tags:
@@ -1379,7 +1530,8 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
       parameters:
       - name: book
         in: query
@@ -1400,7 +1552,7 @@ paths:
           description: OK
           content:
             application/json:
-              example: &id011
+              example:
                 uetr: 3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c
                 book: LIVE
                 debtorAccount: SRCPDEFFXXX
@@ -1417,8 +1569,9 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
-      parameters: &id012
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+      parameters:
       - name: uetr
         in: path
         required: true
@@ -1444,13 +1597,33 @@ paths:
                   uetr: 3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c
                   status: ACCC
                   statusSource: DESTINATION
-                sourceLeg: *id011
+                sourceLeg:
+                  uetr: 3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c
+                  book: LIVE
+                  debtorAccount: SRCPDEFFXXX
+                  creditorAccount: FXPEUR0001
+                  amount: 98.5
+                  currency: EUR
+                  status: FINAL
+                  pspBic: SRCPDEFFXXX
+                  msgId: 20261128NXPS08100000001SIPSDEFFXXXX
+                  reason: null
+                  statusRequests: 0
+                  createdAt: '2026-11-28T09:30:00.123Z'
         '400':
           description: Invalid request
           content:
             application/json:
-              schema: *id010
-      parameters: *id012
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+      parameters:
+      - name: uetr
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 3f2b1c9e-7a4d-4e8b-9c1a-5d6e7f8a9b0c
   /ops/operational-transactions:
     get:
       tags:
@@ -1470,7 +1643,8 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
       parameters:
       - name: fromDate
         in: query
@@ -1502,7 +1676,8 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
       requestBody:
         content:
           application/json:
@@ -1528,7 +1703,7 @@ paths:
           description: OK
           content:
             application/json:
-              example: &id013
+              example:
                 nexusDay: '2026-11-27'
                 status: BREAKS
                 reportEntries: 2
@@ -1544,8 +1719,9 @@ paths:
           description: Invalid request
           content:
             application/json:
-              schema: *id010
-      parameters: &id014
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
+      parameters:
       - name: date
         in: path
         required: true
@@ -1563,15 +1739,34 @@ paths:
           description: OK
           content:
             application/json:
-              example: *id013
+              example:
+                nexusDay: '2026-11-27'
+                status: BREAKS
+                reportEntries: 2
+                matched: 1
+                detail: null
+                breaks:
+                - uetr: 9b1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f
+                  kind: NOT_IN_LEDGER
+                  reportedAmount: 98.5
+                  ledgerAmount: null
+                  ledgerStatus: null
         '400':
           description: Invalid request
           content:
             application/json:
-              schema: *id010
+              schema:
+                $ref: '#/components/schemas/ErrorApiResponse'
         '404':
           description: Never run
-      parameters: *id014
+      parameters:
+      - name: date
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]{8}$
+        example: '20261127'
 webhooks:
   PSP acmt024:
     post:
