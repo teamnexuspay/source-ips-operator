@@ -95,3 +95,8 @@ tasks.test {
     // Contract tests read the shared samples in contracts/samples.
     systemProperty("nexus.samples", rootProject.layout.projectDirectory.dir("contracts/samples").asFile.absolutePath)
 }
+
+// `bootRun` runs in service/; point Docker Compose support at the repository's compose.yaml.
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    systemProperty("spring.docker.compose.file", rootProject.file("compose.yaml").absolutePath)
+}
