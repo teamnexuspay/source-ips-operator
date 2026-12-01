@@ -54,6 +54,9 @@ dependencies {
     implementation(libs.jaxb.api)
     runtimeOnly(libs.jaxb.runtime)
     xjc(libs.jaxb.xjc)
+    // xjc needs the JAXB runtime on its own classpath (as in source-psp).
+    xjc(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
+    xjc(libs.jaxb.runtime)
 
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.validation)
