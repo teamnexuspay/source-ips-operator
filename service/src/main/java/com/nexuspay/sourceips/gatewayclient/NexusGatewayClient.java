@@ -35,6 +35,7 @@ public class NexusGatewayClient {
 
     /** Marks a demo request (a demo session upstream): settled in the DEMO book and passed on unchanged. No header: live. */
     public static final String DEMO_MODE = "X-Demo-Mode";
+    public static final String TEST_MODE = RequestMode.TEST_MODE;
 
     /** What the gateway answered. Header names are lower case. */
     public record Response(int status, byte[] body, Map<String, String> headers) {
@@ -90,9 +91,20 @@ public class NexusGatewayClient {
         return exchange("GET", pathAndQuery, null, null, h);
     }
 
-    /** An ISO 20022 message, e.g. {@code post("/v1/iso20022/pacs008", xml, false)}. */
+    /** An ISO 20022 message with the legacy live/demo selector. */
     public Response post(String path, byte[] xml, boolean demoMode) {
-        return exchange("POST", path, xml, "application/xml", demoMode ? Map.of(DEMO_MODE, "true") : Map.of());
+        return post(path, xml, demoMode ? RequestMode.DEMO : RequestMode.LIVE);
+    }
+
+    /** An ISO 20022 message, routed using its per-request mode. */
+    public Response post(String path, byte[] xml, RequestMode mode) {
+        Map<String, String> headers = new HashMap<>();
+        if (mode.demoMode()) {
+            headers.put(DEMO_MODE, "true");
+        } else if (mode.mockMode()) {
+            headers.put(TEST_MODE, "true");
+        }
+        return exchange("POST", path, xml, "application/xml", headers);
     }
 
     /** A JSON request, e.g. a service request. */
@@ -102,7 +114,8 @@ public class NexusGatewayClient {
 
     private Response exchange(String method, String pathAndQuery, byte[] body, String contentType, Map<String, String> headers) {
         URI uri = uri(pathAndQuery);
-        if (mockDownstream) {
+        RequestMode mode = RequestMode.fromHeaders(headers.get(TEST_MODE), headers.get(DEMO_MODE));
+        if (mockDownstream || mode.mockMode()) {
             String mockBody = method.equals("GET")
                     ? "{\"mock\":true,\"path\":\"" + pathAndQuery + "\"}"
                     : "{\"status\":\"ACCEPTED_FOR_PROCESSING\",\"mock\":true}";

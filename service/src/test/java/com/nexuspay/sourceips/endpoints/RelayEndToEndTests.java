@@ -10,6 +10,7 @@ import com.nexuspay.sourceips.journal.MessageJournal;
 import com.nexuspay.sourceips.support.FakeHttp;
 import com.nexuspay.sourceips.support.FakeHttp.Answer;
 import com.nexuspay.sourceips.support.OperatorTestBase;
+import com.nexuspay.sourceips.settlement.SettlementLedger;
 import java.net.http.HttpResponse;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +24,9 @@ class RelayEndToEndTests extends OperatorTestBase {
 
     @Autowired
     MessageJournal journal;
+
+    @Autowired
+    SettlementLedger ledger;
 
     private static String seq8(int seq) {
         return String.format("%08d", seq);
@@ -177,12 +181,24 @@ class RelayEndToEndTests extends OperatorTestBase {
     }
 
     @Test
-    void refusesMockRequests() {
-        HttpResponse<String> r = post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), UUID.randomUUID()),
+    void mockModeAcceptsWithoutSettlementOrDownstreamCalls() {
+        UUID uetr = UUID.randomUUID();
+        HttpResponse<String> r = post("/v1/iso20022/pacs008", sample("pacs.008.001.13_inbound.xml", nextSeq(), uetr),
                 Map.of("X-Test-Mode", "true"));
+        assertEquals(202, r.statusCode());
+        assertEquals("true", r.headers().firstValue("X-Test-Mode").orElse(null));
+        assertTrue(ledger.leg(uetr).isEmpty());
+        HttpResponse<String> mockSetup = get("/v1/countries", Map.of("X-Test-Mode", "true"));
+        assertEquals(200, mockSetup.statusCode());
+        assertTrue(mockSetup.body().contains("\"mock\":true"), mockSetup.body());
+        HUB.none(x -> true, 300);
+    }
+
+    @Test
+    void rejectsConflictingModeHeaders() {
+        HttpResponse<String> r = get("/v1/countries", Map.of("X-Test-Mode", "true", "X-Demo-Mode", "true"));
         assertEquals(400, r.statusCode());
-        assertTrue(r.body().contains("MOCK_NOT_ALLOWED"), r.body());
-        assertEquals(400, get("/v1/countries", Map.of("X-Test-Mode", "true")).statusCode());
+        assertTrue(r.body().contains("AMBIGUOUS_MODE"), r.body());
         HUB.none(x -> true, 300);
     }
 

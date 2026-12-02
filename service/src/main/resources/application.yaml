@@ -1,6 +1,6 @@
 spring:
   profiles:
-    default: local
+    default: mock
   application:
     name: source-ips-operator
   # PostgreSQL is used outside local/demo/mock profiles. Set DB_URL, DB_USERNAME and DB_PASSWORD in deployment.

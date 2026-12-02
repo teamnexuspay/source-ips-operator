@@ -234,14 +234,17 @@ source-ips-operator/
 
 ```bash
 ./gradlew build              # generates the classes from contracts/xsd, compiles, runs all tests (Docker needed)
-./gradlew :service:bootRun   # starts with the local profile and in-memory H2 on http://localhost:8082
+./gradlew :service:bootRun   # starts with the mock profile and in-memory H2 on http://localhost:8082
 curl -I localhost:8082/       # redirects to Swagger UI
 curl localhost:8082/api/nexus/messages   # the 17 Nexus profiles, proves the wiring
 ```
 
 The `local`, `demo` and `mock` profiles use an in-memory H2 database and do not require PostgreSQL or Docker.
-`local` (the default) and `mock` return local mock responses instead of calling NexusPay or PSP services.
-`demo` keeps real service calls enabled; configure `NEXUS_GATEWAY_URL` and `SOURCE_PSP_URL` for the reachable services.
+`mock` is the default profile and uses H2, while request behavior is selected independently: `X-Test-Mode: true`
+returns local mock responses and suppresses payment settlement and participant delivery; `X-Demo-Mode: true`
+enables real downstream calls in demo mode; no mode header enables live downstream calls.
+`local` keeps downstream calls mocked for development; `demo` keeps real service calls enabled. Configure
+`NEXUS_GATEWAY_URL` and `SOURCE_PSP_URL` for the reachable services.
 These profiles keep database state only in memory, so it is cleared when the service stops.
 Other profiles use PostgreSQL configured through `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`; `compose.yaml` is available
 for optional PostgreSQL testing.
@@ -308,8 +311,9 @@ the certificate, key and gateway CA and set `spring.ssl.bundle.pem.nexuspay.*` (
 `NEXUS_SSL_BUNDLE=nexuspay`.
 
 **Modes:** `X-Demo-Mode: true` (a demo session upstream, e.g. source-psp's `demo`/`demo`) is settled in the DEMO book and
-passed on to NexusPay and back to the PSP; no header is live. `X-Test-Mode: true` (mock) is refused with `400 TE004`: mock
-sessions are answered by their own service and never reach the operator.
+passed on to NexusPay and back to the PSP. `X-Test-Mode: true` returns local mock gateway responses, suppresses PSP/SAP
+delivery, and accepts inbound pacs.008 messages without settling them. No header means live downstream calls. Both headers
+cannot be true together.
 
 **Simulated book:** `SRCPDEFFXXX` (Source PSP, EUR 1,000,000) and `FXPEUR0001` (the FXP's account at the Source SAP) in both
 LIVE and DEMO; add accounts and participants with a Flyway migration.

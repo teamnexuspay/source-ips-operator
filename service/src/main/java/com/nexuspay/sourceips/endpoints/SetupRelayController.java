@@ -1,6 +1,7 @@
 package com.nexuspay.sourceips.endpoints;
 
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.HashMap;
 import java.util.Map;
@@ -30,9 +31,11 @@ public class SetupRelayController {
             "/v1/fees-and-amounts/**", "/v1/fee-formulas/**"})
     public ResponseEntity<byte[]> relay(HttpServletRequest request,
                                         @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch,
-                                        @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
+                                        @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode,
+                                        @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
         String path = request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString());
-        boolean cacheable = SetupCache.cacheable(path);
+        RequestMode mode = RequestMode.fromHeaders(testMode, demoMode);
+        boolean cacheable = mode == RequestMode.LIVE && SetupCache.cacheable(path);
         Optional<NexusGatewayClient.Response> cached = cacheable ? cache.get(path) : Optional.empty();
         if (cached.isPresent()) {
             NexusGatewayClient.Response r = cached.get();
@@ -44,7 +47,11 @@ public class SetupRelayController {
         }
         Map<String, String> headers = new HashMap<>();
         headers.put("If-None-Match", ifNoneMatch);
-        headers.put(NexusGatewayClient.DEMO_MODE, demoMode);
+        if (mode.demoMode()) {
+            headers.put(NexusGatewayClient.DEMO_MODE, "true");
+        } else if (mode.mockMode()) {
+            headers.put(NexusGatewayClient.TEST_MODE, "true");
+        }
         NexusGatewayClient.Response r = nexus.get(path, headers);
         if (cacheable) {
             cache.put(path, r);

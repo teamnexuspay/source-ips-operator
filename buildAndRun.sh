@@ -159,7 +159,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "==> Starting Spring service on http://localhost:8082"
-SPRING_PROFILES_ACTIVE=local \
+SPRING_PROFILES_ACTIVE=mock \
   ./gradlew --no-daemon --no-configuration-cache :service:bootRun \
   >"$LOG_DIR/backend.log" 2>&1 &
 BACKEND_PID=$!

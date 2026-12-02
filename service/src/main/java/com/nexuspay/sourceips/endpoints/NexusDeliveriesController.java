@@ -4,6 +4,7 @@ import com.nexuspay.sourceips.domestic.PspDeliveryClient;
 import com.nexuspay.sourceips.domestic.SapConnector;
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
 import com.nexuspay.sourceips.gatewayclient.NexusPayProperties;
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import com.nexuspay.sourceips.iso20022.NexusMessage;
 import com.nexuspay.sourceips.iso20022.NexusTime;
 import com.nexuspay.sourceips.journal.MessageJournal;
@@ -67,49 +68,57 @@ public class NexusDeliveriesController {
 
     @PostMapping(path = "/iso20022/acmt024", consumes = {"application/xml", "text/xml"})
     public ResponseEntity<Object> acmt024(@RequestBody byte[] xml,
-                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
+                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode,
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
         MessageInfo info = iso.check(NexusMessage.ACMT_024_OUTBOUND, xml);
         Optional<Original> original = journal.lookupByRef("acmt.023.001.04", info.ref());
-        return receive("acmt024", info, original, xml, demoMode, () -> xml, () -> waiters.complete(info.ref(), xml));
+        return receive("acmt024", info, original, xml, testMode, demoMode, () -> xml, () -> waiters.complete(info.ref(), xml));
     }
 
     /** ACCC finalises the first leg; RJCT or BLCK reverses it (not for DUPL: that refers to a second copy). */
     @PostMapping(path = "/iso20022/pacs002", consumes = {"application/xml", "text/xml"})
     public ResponseEntity<Object> pacs002(@RequestBody byte[] xml,
-                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
+                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode,
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
         MessageInfo info = iso.check(NexusMessage.PACS_002_OUTBOUND, xml);
         Optional<Original> original = journal.paymentByUetr(info.uetr()).or(() -> journal.byMsgId(info.ref()));
         Supplier<byte[]> forPsp = () -> journal.pspMsgIdFor(info.ref())
                 .map(id -> translator.mapBack(NexusMessage.PACS_002_OUTBOUND, xml, id, "OrgnlGrpInf", "OrgnlMsgId")).orElse(xml);
-        boolean test = original.map(Original::demoMode).orElse(IsoMessages.demoMode(demoMode));
-        return receive("pacs002", info, original, xml, demoMode, forPsp, () -> {
-            settle(info, xml);
-            sap.notify(info, xml, test); // the SAP finalises or reverses the FX provider's credit
+        RequestMode mode = mode(original, testMode, demoMode);
+        return receive("pacs002", info, original, xml, mode, forPsp, () -> {
+            if (!mode.mockMode()) {
+                settle(info, xml);
+            }
+            sap.notify(info, xml, mode); // the SAP finalises or reverses the FX provider's credit
             return false;
         });
     }
 
     @PostMapping(path = "/iso20022/admi002", consumes = {"application/xml", "text/xml"})
     public ResponseEntity<Object> admi002(@RequestBody byte[] xml,
-                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
+                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode,
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
         MessageInfo info = iso.check(NexusMessage.ADMI_002_OUTBOUND, xml);
         Optional<Original> original = journal.byMsgId(info.ref());
         Supplier<byte[]> forPsp = () -> journal.pspMsgIdFor(info.ref())
                 .map(id -> translator.mapBack(NexusMessage.ADMI_002_OUTBOUND, xml, id, "RltdRef", "Ref")).orElse(xml);
-        return receive("admi002", info, original, xml, demoMode, forPsp, () -> false);
+        return receive("admi002", info, original, xml, testMode, demoMode, forPsp, () -> false);
     }
 
     /** Availability from NexusPay (its own or a destination IPS's): recorded and passed to every PSP. */
     @PostMapping(path = "/iso20022/admi004", consumes = {"application/xml", "text/xml"})
-    public ResponseEntity<Object> admi004(@RequestBody byte[] xml) {
+    public ResponseEntity<Object> admi004(@RequestBody byte[] xml,
+                                          @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode,
+                                          @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode) {
         MessageInfo info = iso.check(NexusMessage.ADMI_004_OUTBOUND, xml);
-        if (journal.record(Direction.RECEIVED, info, null, false, xml)) {
+        RequestMode mode = RequestMode.fromHeaders(testMode, demoMode);
+        if (journal.record(Direction.RECEIVED, info, null, mode.demoMode(), xml)) {
             XmlDoc d = XmlDoc.parse(xml);
             availability.record(Direction.RECEIVED, d.text("EvtInf", "EvtCd"), d.text("EvtInf", "EvtParam"),
                     d.text("EvtInf", "EvtDesc"), NexusTime.parse(d.text("EvtInf", "EvtTm")));
-            psps.deliverToAll("admi004", info, xml);
+            psps.deliverToAll("admi004", info, xml, mode);
         }
-        return IsoMessages.accepted(info.msgId(), false);
+        return IsoMessages.accepted(info.msgId(), mode);
     }
 
     private void settle(MessageInfo info, byte[] xml) {
@@ -126,30 +135,44 @@ public class NexusDeliveriesController {
         }
     }
 
+    private static RequestMode mode(Optional<Original> original, String testModeHeader, String demoModeHeader) {
+        if ("true".equalsIgnoreCase(testModeHeader)) {
+            return RequestMode.MOCK;
+        }
+        return original.map(o -> o.demoMode() ? RequestMode.DEMO : RequestMode.LIVE)
+                .orElseGet(() -> RequestMode.fromHeaders(testModeHeader, demoModeHeader));
+    }
+
     /**
      * @param forPsp     the message as the PSP gets it (its own Message IDs mapped back)
      * @param handedOver run once for a new message; true when it went to a waiting call instead (Prefer: wait)
      */
     private ResponseEntity<Object> receive(String endpoint, MessageInfo info, Optional<Original> original, byte[] xml,
-                                           String demoModeHeader, Supplier<byte[]> forPsp,
+                                           String testModeHeader, String demoModeHeader, Supplier<byte[]> forPsp,
                                            java.util.function.BooleanSupplier handedOver) {
-        boolean demoMode = original.map(Original::demoMode).orElse(IsoMessages.demoMode(demoModeHeader));
+        RequestMode mode = mode(original, testModeHeader, demoModeHeader);
+        return receive(endpoint, info, original, xml, mode, forPsp, handedOver);
+    }
+
+    private ResponseEntity<Object> receive(String endpoint, MessageInfo info, Optional<Original> original, byte[] xml,
+                                           RequestMode mode, Supplier<byte[]> forPsp,
+                                           java.util.function.BooleanSupplier handedOver) {
         String psp = original.map(Original::pspBic).orElse(info.pspBic());
-        if (!journal.record(Direction.RECEIVED, info, psp, demoMode, xml)) {
-            return IsoMessages.accepted(info.msgId(), demoMode); // NexusPay retried: handled already
+        if (!journal.record(Direction.RECEIVED, info, psp, mode.demoMode(), xml)) {
+            return IsoMessages.accepted(info.msgId(), mode); // NexusPay retried: handled already
         }
         if (original.isEmpty() && properties.psp(psp).isEmpty()) {
-            rejectBack(endpoint, info);
-            return IsoMessages.accepted(info.msgId(), demoMode);
+            rejectBack(endpoint, info, mode);
+            return IsoMessages.accepted(info.msgId(), mode);
         }
         if (!handedOver.getAsBoolean()) {
-            psps.deliver(psp, endpoint, info, forPsp.get(), demoMode);
+            psps.deliver(psp, endpoint, info, forPsp.get(), mode);
         }
-        return IsoMessages.accepted(info.msgId(), demoMode);
+        return IsoMessages.accepted(info.msgId(), mode);
     }
 
     /** admi.002 AG09 to NexusPay for a message that matches nothing here (never for an admi.002 itself). */
-    private void rejectBack(String endpoint, MessageInfo info) {
+    private void rejectBack(String endpoint, MessageInfo info, RequestMode mode) {
         if (endpoint.equals("admi002") || info.msgId() == null) {
             log.warn("admi.002 {} matches no message sent from here; kept in the journal", info.ref());
             return;
@@ -157,9 +180,9 @@ public class NexusDeliveriesController {
         try {
             byte[] admi = builder.admi002(info.msgId(), "AG09", "Correlation: no outstanding message for this " + info.message().messageName());
             MessageInfo a = MessageInfo.read(NexusMessage.ADMI_002_INBOUND, admi);
-            NexusGatewayClient.Response r = nexus.post("/v1/iso20022/admi002", admi, false);
+            NexusGatewayClient.Response r = nexus.post("/v1/iso20022/admi002", admi, mode);
             if (r.ok()) {
-                journal.recordSent(a, a.msgId(), null, false, admi);
+                journal.recordSent(a, a.msgId(), null, mode.demoMode(), admi);
             } else {
                 log.warn("admi.002 AG09 for {} refused: {}", info.msgId(), r.status());
             }

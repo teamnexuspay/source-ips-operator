@@ -11,21 +11,21 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Modes across the services: {@code X-Test-Mode: true} means mock, answered by the caller with stubs, so it must never
- * reach this operator (it would otherwise be taken for live). {@code X-Demo-Mode: true} is demo; no header is live.
+ * Rejects ambiguous mode selection before a request can reach a controller or downstream client.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 5)
-public class NoMockFilter extends OncePerRequestFilter {
+public class RequestModeFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
-        if ("true".equalsIgnoreCase(req.getHeader("X-Test-Mode"))) {
+        if ("true".equalsIgnoreCase(req.getHeader("X-Test-Mode"))
+                && "true".equalsIgnoreCase(req.getHeader("X-Demo-Mode"))) {
             res.setStatus(400);
             res.setContentType("application/json");
-            res.getWriter().write("{\"statusCode\":\"RJCT\",\"reasonCode\":\"TE004\",\"name\":\"MOCK_NOT_ALLOWED\","
-                    + "\"description\":\"X-Test-Mode (mock) requests are answered by the caller and must not reach source-ips-operator; use X-Demo-Mode for demo\"}");
+            res.getWriter().write("{\"statusCode\":\"RJCT\",\"reasonCode\":\"TE005\",\"name\":\"AMBIGUOUS_MODE\","
+                    + "\"description\":\"X-Test-Mode and X-Demo-Mode cannot both be true\"}");
             return;
         }
         chain.doFilter(req, res);

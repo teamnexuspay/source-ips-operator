@@ -3,6 +3,7 @@ package com.nexuspay.sourceips.operations;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.nexuspay.sourceips.endpoints.ApiException;
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import com.nexuspay.sourceips.iso20022.NexusMessage;
 import com.nexuspay.sourceips.iso20022.NexusTime;
 import com.nexuspay.sourceips.journal.MessageJournal;
@@ -75,7 +76,10 @@ public class OperationsController {
 
     /** Announces this IPS's (planned) downtime or its end to NexusPay with admi.004. */
     @PostMapping("/availability")
-    public ResponseEntity<Object> announce(@RequestBody AvailabilityRequest request) {
+    public ResponseEntity<Object> announce(@RequestBody AvailabilityRequest request,
+                                           @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode,
+                                           @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
+        RequestMode mode = RequestMode.fromHeaders(testMode, demoMode);
         String code = request.eventCode() == null ? "" : request.eventCode().toUpperCase();
         if (!EVENT_CODES.contains(code)) {
             throw bad("eventCode must be one of " + EVENT_CODES);
@@ -91,12 +95,12 @@ public class OperationsController {
             throw bad("eventTime must be UTC with milliseconds, e.g. 2026-11-29T01:00:00.000Z");
         }
         byte[] xml = builder.admi004(code, when, planned ? request.expectedDurationHours() : null, request.description());
-        NexusGatewayClient.Response r = nexus.post("/v1/iso20022/admi004", xml, false);
+        NexusGatewayClient.Response r = nexus.post("/v1/iso20022/admi004", xml, mode);
         if (!r.ok()) {
             return passBack(r);
         }
         MessageInfo info = MessageInfo.read(NexusMessage.ADMI_004_INBOUND, xml);
-        journal.recordSent(info, info.msgId(), null, false, xml);
+        journal.recordSent(info, info.msgId(), null, mode.demoMode(), xml);
         availability.record(MessageJournal.Direction.SENT, code, planned ? "EXPECTED_DURATION=PT" + request.expectedDurationHours() + "H" : null,
                 request.description(), when);
         return ResponseEntity.accepted().body(Map.of("status", "SENT", "eventCode", code, "eventTime", NexusTime.format(when)));
@@ -124,26 +128,33 @@ public class OperationsController {
 
     /** NexusPay's Track and Trace for the payment, with this operator's first leg beside it. */
     @GetMapping("/track-and-trace/{uetr}")
-    public TrackAndTrace trackAndTrace(@PathVariable String uetr) {
+    public TrackAndTrace trackAndTrace(@PathVariable String uetr,
+                                       @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode,
+                                       @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
         UUID id = uetr(uetr);
-        NexusGatewayClient.Response r = nexus.get("/v1/track-and-trace/" + id, Map.of());
+        NexusGatewayClient.Response r = nexus.get("/v1/track-and-trace/" + id, modeHeaders(testMode, demoMode));
         boolean json = r.header("content-type").map(c -> c.contains("json")).orElse(false) && r.body().length > 0;
         return new TrackAndTrace(id, r.status(), json ? r.text() : null, ledger.leg(id).orElse(null));
     }
 
     /** NexusPay's Operational Data Feed (fromDate, toDate, filters, cursor), passed through. */
     @GetMapping("/operational-transactions")
-    public ResponseEntity<Object> feed(HttpServletRequest request) {
+    public ResponseEntity<Object> feed(HttpServletRequest request,
+                                       @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode,
+                                       @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
         String q = request.getQueryString();
-        return passBack(nexus.get("/v1/operational-transactions" + (q == null ? "" : "?" + q), Map.of()));
+        return passBack(nexus.get("/v1/operational-transactions" + (q == null ? "" : "?" + q), modeHeaders(testMode, demoMode)));
     }
 
     /** A Service Desk request (no customer data), passed to NexusPay with an Idempotency-Key (generated if absent). */
     @PostMapping(path = "/service-requests", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Object> serviceRequest(@RequestBody String body,
-                                                 @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+                                                 @RequestHeader(value = "Idempotency-Key", required = false) String key,
+                                                 @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode,
+                                                 @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
         Map<String, String> headers = new HashMap<>();
         headers.put("Idempotency-Key", key == null ? UUID.randomUUID().toString() : key);
+        headers.putAll(modeHeaders(testMode, demoMode));
         return passBack(nexus.postJson("/v1/service-requests", body.getBytes(StandardCharsets.UTF_8), headers));
     }
 
@@ -162,6 +173,14 @@ public class OperationsController {
         ResponseEntity.BodyBuilder out = ResponseEntity.status(r.status());
         r.headers().forEach(out::header);
         return out.body(r.body());
+    }
+
+    private static Map<String, String> modeHeaders(String testMode, String demoMode) {
+        RequestMode mode = RequestMode.fromHeaders(testMode, demoMode);
+        if (mode.demoMode()) {
+            return Map.of(NexusGatewayClient.DEMO_MODE, "true");
+        }
+        return mode.mockMode() ? Map.of(NexusGatewayClient.TEST_MODE, "true") : Map.of();
     }
 
     private static SettlementLedger.Book book(String b) {

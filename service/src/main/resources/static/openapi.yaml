@@ -45,12 +45,13 @@ info:
     ### Modes (PoC)
     `X-Demo-Mode: true` marks a demo request (a demo session upstream). The operator stores the flag on every message it relays,
     passes it on to NexusPay and back to the PSP, echoes it in its answers, and settles demo payments only in the DEMO book (LIVE
-    balances never move). No header means live. `X-Test-Mode: true` (mock) is refused with `400 TE004`: mock requests are
-    answered by the caller and must never reach the operator. A request about an existing message must carry the same mode (409 otherwise).
+    balances never move). `X-Test-Mode: true` selects mock behavior: gateway requests return local stubs, PSP/SAP delivery is
+    suppressed, and inbound pacs.008 payments are accepted without settlement. No mode header means live. Both headers cannot
+    be true together. A request about an existing message must carry the same demo/live mode (409 otherwise).
 
     ### Errors
     `ErrorApiResponse`: `statusCode` is always `RJCT`, with a `reasonCode`, a `name` and a `description` (no personal data).
-    `400` fails the Nexus XSD · `403` not a member PSP · `400` X-Test-Mode (mock) · `409` demo mode differs from the payment's · `415` not XML ·
+    `400` fails the Nexus XSD or selects conflicting modes · `403` not a member PSP · `409` demo mode differs from the payment's · `415` not XML ·
     `429` honour `Retry-After` · `502`/`503`/`504` retry with backoff (the operator itself retries NexusPay this way).
     Payments refused before NexusPay come back as a `pacs.002 RJCT`: `AM04` insufficient funds, `AC01` unknown account,
     `AM03` wrong currency, `AB06` the Source SAP did not answer, or the SAP's own reason.

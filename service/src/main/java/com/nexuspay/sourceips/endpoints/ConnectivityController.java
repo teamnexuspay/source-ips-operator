@@ -1,6 +1,7 @@
 package com.nexuspay.sourceips.endpoints;
 
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -11,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Connectivity checks, called by the PSPs and by NexusPay. */
@@ -32,10 +34,15 @@ public class ConnectivityController {
 
     /** 200 when this operator and NexusPay are both up; 503 (DEGRADED) when NexusPay does not answer. */
     @GetMapping("/v1/connectivity/heartbeat")
-    public ResponseEntity<Map<String, String>> heartbeat() {
+    public ResponseEntity<Map<String, String>> heartbeat(
+            @RequestHeader(value = NexusGatewayClient.TEST_MODE, required = false) String testMode,
+            @RequestHeader(value = NexusGatewayClient.DEMO_MODE, required = false) String demoMode) {
         boolean nexusUp;
         try {
-            nexusUp = nexus.get("/v1/connectivity/heartbeat", Map.of()).ok();
+            RequestMode mode = RequestMode.fromHeaders(testMode, demoMode);
+            Map<String, String> headers = mode.mockMode() ? Map.of(NexusGatewayClient.TEST_MODE, "true")
+                    : mode.demoMode() ? Map.of(NexusGatewayClient.DEMO_MODE, "true") : Map.of();
+            nexusUp = nexus.get("/v1/connectivity/heartbeat", headers).ok();
         } catch (NexusGatewayClient.UnavailableException e) {
             nexusUp = false;
         }

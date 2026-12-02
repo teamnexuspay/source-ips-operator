@@ -18,35 +18,21 @@ spec:
       containers:
         - name: source-ips-operator-backend
           image: BACKEND_IMAGE
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8082
           env:
             - name: PORT
               value: "8082"
+            - name: SPRING_PROFILES_ACTIVE
+              value: "mock"
             # The NexusPay source gateway (the hub host). Set to its real address; mutual TLS needs NEXUS_SSL_BUNDLE too.
             - name: NEXUS_GATEWAY_URL
               value: "http://nexuspay-gateway.example.internal:8443"
             # source-psp in this cluster (k8s/source-psp in that repo): NexusPay's answers are delivered here.
             - name: SOURCE_PSP_URL
               value: "http://source-psp-backend.source-psp:8080"
-            # application.yaml reads DB_URL, DB_USERNAME and DB_PASSWORD.
-            - name: DB_URL
-              valueFrom:
-                secretKeyRef:
-                  name: source-ips-operator-secrets
-                  key: db-url
-            - name: DB_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: source-ips-operator-secrets
-                  key: db-username
-            - name: DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: source-ips-operator-secrets
-                  key: db-password
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness

@@ -2,6 +2,7 @@ package com.nexuspay.sourceips.domestic;
 
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
 import com.nexuspay.sourceips.gatewayclient.NexusPayProperties;
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import com.nexuspay.sourceips.journal.MessageJournal;
 import com.nexuspay.sourceips.translation.MessageInfo;
 import java.net.URI;
@@ -40,42 +41,56 @@ public class PspDeliveryClient {
 
     /** Starts delivery; returns at once. {@code endpoint} is e.g. "pacs002". */
     public void deliver(String pspBic, String endpoint, MessageInfo info, byte[] xml, boolean demoMode) {
+        deliver(pspBic, endpoint, info, xml, demoMode ? RequestMode.DEMO : RequestMode.LIVE);
+    }
+
+    public void deliver(String pspBic, String endpoint, MessageInfo info, byte[] xml, RequestMode mode) {
         Optional<URI> base = properties.psp(pspBic);
         if (base.isEmpty()) {
             log.warn("No URL for PSP {}: {} {} kept in the journal, not delivered", pspBic, endpoint, info.msgId());
             return;
         }
-        deliverTo(base.get(), pspBic, endpoint, info, xml, demoMode);
+        deliverTo(base.get(), pspBic, endpoint, info, xml, mode);
     }
 
     /** To a participant at {@code base} (a PSP or the SAP); returns at once. */
     public void deliverTo(URI base, String bic, String endpoint, MessageInfo info, byte[] xml, boolean demoMode) {
-        if (mockDownstream) {
+        deliverTo(base, bic, endpoint, info, xml, demoMode ? RequestMode.DEMO : RequestMode.LIVE);
+    }
+
+    public void deliverTo(URI base, String bic, String endpoint, MessageInfo info, byte[] xml, RequestMode mode) {
+        if (mockDownstream || mode.mockMode()) {
             log.info("Mock delivery to participant {} for {} {}", bic, endpoint, info.msgId());
-            journal.record(MessageJournal.Direction.SENT, info, bic, demoMode, xml);
+            journal.record(MessageJournal.Direction.SENT, info, bic, mode.demoMode(), xml);
             return;
         }
         URI target = URI.create(base.toString().replaceAll("/+$", "") + "/iso20022/" + endpoint);
-        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, bic, info, xml, demoMode));
+        Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, bic, info, xml, mode));
     }
 
     /** To every configured PSP, e.g. an admi.004 availability notice. */
     public void deliverToAll(String endpoint, MessageInfo info, byte[] xml) {
-        properties.pspBics().forEach(bic -> deliver(bic, endpoint, info, xml, false));
+        deliverToAll(endpoint, info, xml, RequestMode.LIVE);
     }
 
-    private void send(URI target, String pspBic, MessageInfo info, byte[] xml, boolean demoMode) {
+    public void deliverToAll(String endpoint, MessageInfo info, byte[] xml, RequestMode mode) {
+        properties.pspBics().forEach(bic -> deliver(bic, endpoint, info, xml, mode));
+    }
+
+    private void send(URI target, String pspBic, MessageInfo info, byte[] xml, RequestMode mode) {
         HttpRequest.Builder request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/xml").POST(HttpRequest.BodyPublishers.ofByteArray(xml));
-        if (demoMode) {
+        if (mode.demoMode()) {
             request.header(NexusGatewayClient.DEMO_MODE, "true");
+        } else if (mode.mockMode()) {
+            request.header(NexusGatewayClient.TEST_MODE, "true");
         }
         for (Duration wait : BACKOFF) {
             try {
                 Thread.sleep(wait);
                 int status = http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
                 if (status / 100 == 2) {
-                    journal.record(MessageJournal.Direction.SENT, info, pspBic, demoMode, xml);
+                    journal.record(MessageJournal.Direction.SENT, info, pspBic, mode.demoMode(), xml);
                     return;
                 }
                 if (status / 100 == 4) {

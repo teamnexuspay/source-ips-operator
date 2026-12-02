@@ -1,5 +1,6 @@
 package com.nexuspay.sourceips.endpoints;
 
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import com.nexuspay.sourceips.iso20022.NexusMessage;
 import com.nexuspay.sourceips.iso20022.ValidationResult;
 import com.nexuspay.sourceips.iso20022.XsdValidator;
@@ -10,7 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 
-/** Shared by the controllers: XSD checks, the 202 answer and the test-mode flag. */
+/** Shared by the controllers: XSD checks and the 202 answer. */
 @Component
 public class IsoMessages {
 
@@ -32,13 +33,14 @@ public class IsoMessages {
     }
 
     /** The spec's answer to an asynchronous message: received, the business answer comes later. */
-    public static ResponseEntity<Object> accepted(String msgId, boolean demoMode) {
-        return ResponseEntity.status(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON)
-                .header(com.nexuspay.sourceips.gatewayclient.NexusGatewayClient.DEMO_MODE, String.valueOf(demoMode))
-                .body(Map.of("status", "ACCEPTED_FOR_PROCESSING", "reference", msgId));
+    public static ResponseEntity<Object> accepted(String msgId, RequestMode mode) {
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.ACCEPTED).contentType(MediaType.APPLICATION_JSON);
+        if (mode.demoMode()) {
+            response.header(com.nexuspay.sourceips.gatewayclient.NexusGatewayClient.DEMO_MODE, "true");
+        } else if (mode.mockMode()) {
+            response.header(com.nexuspay.sourceips.gatewayclient.NexusGatewayClient.TEST_MODE, "true");
+        }
+        return response.body(Map.of("status", "ACCEPTED_FOR_PROCESSING", "reference", msgId));
     }
 
-    public static boolean demoMode(String header) {
-        return "true".equalsIgnoreCase(header);
-    }
 }

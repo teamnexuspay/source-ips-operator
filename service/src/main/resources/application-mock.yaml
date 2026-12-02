@@ -14,4 +14,4 @@ spring:
       enabled: false
 
 source-ips:
-  mock-downstream: true
+  mock-downstream: false

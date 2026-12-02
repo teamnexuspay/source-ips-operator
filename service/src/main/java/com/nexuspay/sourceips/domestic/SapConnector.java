@@ -2,6 +2,7 @@ package com.nexuspay.sourceips.domestic;
 
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
 import com.nexuspay.sourceips.gatewayclient.NexusPayProperties;
+import com.nexuspay.sourceips.gatewayclient.RequestMode;
 import com.nexuspay.sourceips.translation.MessageInfo;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -52,12 +53,16 @@ public class SapConnector {
     }
 
     public Review review(byte[] pacs008, boolean demoMode) {
-        if (mockDownstream || !configured()) {
+        return review(pacs008, demoMode ? RequestMode.DEMO : RequestMode.LIVE);
+    }
+
+    public Review review(byte[] pacs008, RequestMode mode) {
+        if (mockDownstream || mode.mockMode() || !configured()) {
             return Review.ACCEPTED;
         }
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base() + "/iso20022/pacs008")).timeout(sap.timeout())
                 .header("Content-Type", "application/xml").POST(HttpRequest.BodyPublishers.ofByteArray(pacs008));
-        if (demoMode) {
+        if (mode.demoMode()) {
             b.header(NexusGatewayClient.DEMO_MODE, "true");
         }
         try {
@@ -82,8 +87,12 @@ public class SapConnector {
 
     /** Tells the SAP the final status (pacs.002), in the background. */
     public void notify(MessageInfo info, byte[] pacs002, boolean demoMode) {
+        notify(info, pacs002, demoMode ? RequestMode.DEMO : RequestMode.LIVE);
+    }
+
+    public void notify(MessageInfo info, byte[] pacs002, RequestMode mode) {
         if (configured()) {
-            delivery.deliverTo(URI.create(base()), sap.bic(), "pacs002", info, pacs002, demoMode);
+            delivery.deliverTo(URI.create(base()), sap.bic(), "pacs002", info, pacs002, mode);
         }
     }
 
