@@ -1,10 +1,12 @@
 package com.nexuspay.sourceips.endpoints;
 
 import com.nexuspay.sourceips.gatewayclient.NexusGatewayClient;
+import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,6 +21,13 @@ public class ConnectivityController {
 
     public ConnectivityController(NexusGatewayClient nexus) {
         this.nexus = nexus;
+    }
+
+    @GetMapping("/")
+    public ResponseEntity<Void> home() {
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .location(URI.create("/swagger-ui/index.html"))
+                .build();
     }
 
     /** 200 when this operator and NexusPay are both up; 503 (DEGRADED) when NexusPay does not answer. */

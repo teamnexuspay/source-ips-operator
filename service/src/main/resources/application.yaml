@@ -1,12 +1,13 @@
 spring:
+  profiles:
+    default: local
   application:
     name: source-ips-operator
-  # Local default matches compose.yaml (and `bootRun` supplies it through Docker Compose support).
-  # In the cloud set DB_URL, DB_USERNAME and DB_PASSWORD (the password from a secret).
+  # PostgreSQL is used outside local/demo/mock profiles. Set DB_URL, DB_USERNAME and DB_PASSWORD in deployment.
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5434/source_ips_operator}
-    username: ${DB_USERNAME:nexuspay}
-    password: ${DB_PASSWORD:nexuspay}
+    url: ${SPRING_DATASOURCE_URL:${DB_URL:jdbc:postgresql://localhost:5434/source_ips_operator}}
+    username: ${SPRING_DATASOURCE_USERNAME:${DB_USERNAME:nexuspay}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${DB_PASSWORD:nexuspay}}
   flyway:
     locations: classpath:db/migration
   threads:

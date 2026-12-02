@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -35,10 +36,13 @@ public class SapConnector {
     private final NexusPayProperties.SourceSap sap;
     private final PspDeliveryClient delivery;
     private final HttpClient http;
+    private final boolean mockDownstream;
 
-    public SapConnector(NexusPayProperties properties, PspDeliveryClient delivery) {
+    public SapConnector(NexusPayProperties properties, PspDeliveryClient delivery,
+                        @Value("${source-ips.mock-downstream:false}") boolean mockDownstream) {
         this.sap = properties.sourceSap();
         this.delivery = delivery;
+        this.mockDownstream = mockDownstream;
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(sap == null ? Duration.ofSeconds(5) : sap.timeout()).build();
     }
@@ -48,7 +52,7 @@ public class SapConnector {
     }
 
     public Review review(byte[] pacs008, boolean demoMode) {
-        if (!configured()) {
+        if (mockDownstream || !configured()) {
             return Review.ACCEPTED;
         }
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base() + "/iso20022/pacs008")).timeout(sap.timeout())

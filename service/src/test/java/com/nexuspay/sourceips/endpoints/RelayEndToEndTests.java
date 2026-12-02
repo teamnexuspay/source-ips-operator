@@ -32,6 +32,14 @@ class RelayEndToEndTests extends OperatorTestBase {
         return "XXX" + String.format("%05d", seq);
     }
 
+    @Test
+    void redirectsRootToSwaggerUi() throws Exception {
+        HttpResponse<String> response = get("/");
+
+        assertEquals(302, response.statusCode());
+        assertEquals("/swagger-ui/index.html", response.headers().firstValue("location").orElse(null));
+    }
+
     // ---- payment setup ----
 
     @Test

@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,12 +27,15 @@ public class PspDeliveryClient {
 
     private final NexusPayProperties properties;
     private final MessageJournal journal;
+    private final boolean mockDownstream;
     private final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
 
-    public PspDeliveryClient(NexusPayProperties properties, MessageJournal journal) {
+    public PspDeliveryClient(NexusPayProperties properties, MessageJournal journal,
+                             @Value("${source-ips.mock-downstream:false}") boolean mockDownstream) {
         this.properties = properties;
         this.journal = journal;
+        this.mockDownstream = mockDownstream;
     }
 
     /** Starts delivery; returns at once. {@code endpoint} is e.g. "pacs002". */
@@ -46,6 +50,11 @@ public class PspDeliveryClient {
 
     /** To a participant at {@code base} (a PSP or the SAP); returns at once. */
     public void deliverTo(URI base, String bic, String endpoint, MessageInfo info, byte[] xml, boolean demoMode) {
+        if (mockDownstream) {
+            log.info("Mock delivery to participant {} for {} {}", bic, endpoint, info.msgId());
+            journal.record(MessageJournal.Direction.SENT, info, bic, demoMode, xml);
+            return;
+        }
         URI target = URI.create(base.toString().replaceAll("/+$", "") + "/iso20022/" + endpoint);
         Thread.ofVirtual().name("deliver-" + endpoint).start(() -> send(target, bic, info, xml, demoMode));
     }

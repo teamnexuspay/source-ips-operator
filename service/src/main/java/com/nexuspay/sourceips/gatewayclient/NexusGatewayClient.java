@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ssl.SslBundles;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -57,13 +58,19 @@ public class NexusGatewayClient {
     private final HttpClient http;
     private final String base;
     private final NexusPayProperties.Gateway gateway;
+    private final boolean mockDownstream;
 
     @Autowired
-    public NexusGatewayClient(NexusPayProperties properties, ObjectProvider<SslBundles> sslBundles) {
-        this(properties, sslBundles::getObject);
+    public NexusGatewayClient(NexusPayProperties properties, ObjectProvider<SslBundles> sslBundles,
+                              @Value("${source-ips.mock-downstream:false}") boolean mockDownstream) {
+        this(properties, sslBundles::getObject, mockDownstream);
     }
 
     public NexusGatewayClient(NexusPayProperties properties, Supplier<SslBundles> sslBundles) {
+        this(properties, sslBundles, false);
+    }
+
+    private NexusGatewayClient(NexusPayProperties properties, Supplier<SslBundles> sslBundles, boolean mockDownstream) {
         this.gateway = properties.gateway();
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -73,6 +80,7 @@ public class NexusGatewayClient {
         }
         this.http = builder.build();
         this.base = gateway.baseUrl().toString().replaceAll("/+$", "");
+        this.mockDownstream = mockDownstream;
     }
 
     /** A GET: payment setup, operations and report downloads. {@code pathAndQuery} is NexusPay's, e.g. {@code /v1/quotes?...}. */
@@ -94,6 +102,14 @@ public class NexusGatewayClient {
 
     private Response exchange(String method, String pathAndQuery, byte[] body, String contentType, Map<String, String> headers) {
         URI uri = uri(pathAndQuery);
+        if (mockDownstream) {
+            String mockBody = method.equals("GET")
+                    ? "{\"mock\":true,\"path\":\"" + pathAndQuery + "\"}"
+                    : "{\"status\":\"ACCEPTED_FOR_PROCESSING\",\"mock\":true}";
+            int status = method.equals("GET") ? 200 : 202;
+            return new Response(status, mockBody.getBytes(StandardCharsets.UTF_8),
+                    Map.of("content-type", "application/json", "cache-control", "no-store"));
+        }
         int attempts = Math.max(0, gateway.retries()) + 1;
         for (int attempt = 1; ; attempt++) {
             HttpRequest.Builder b = HttpRequest.newBuilder(uri).timeout(gateway.timeout())

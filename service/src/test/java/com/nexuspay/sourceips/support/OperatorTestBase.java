@@ -19,6 +19,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -32,6 +33,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         // Chasing and reconciliation are triggered by the tests themselves.
         "nexuspay.settlement.status-request-after=1h",
         "nexuspay.reconciliation.cron=-"})
+@ActiveProfiles("demo")
 @Import(OperatorTestBase.Postgres.class)
 public abstract class OperatorTestBase {
 

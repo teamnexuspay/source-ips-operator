@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.springdoc.webmvc.ui)
     runtimeOnly(libs.flyway.postgresql)
+    runtimeOnly(libs.h2)
     runtimeOnly(libs.postgresql)
 
     // Direct Fabric participant: Gateway client plus the gRPC transport it needs.
@@ -96,7 +97,7 @@ tasks.test {
     systemProperty("nexus.samples", rootProject.layout.projectDirectory.dir("contracts/samples").asFile.absolutePath)
 }
 
-// `bootRun` runs in service/; point Docker Compose support at the repository's compose.yaml.
+// `bootRun` runs in service/; point optional Docker Compose profiles at the repository's compose.yaml.
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     systemProperty("spring.docker.compose.file", rootProject.file("compose.yaml").absolutePath)
 }
